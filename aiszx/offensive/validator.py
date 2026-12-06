@@ -119,7 +119,7 @@ class IntentValidator:
         if not raw or len(raw) > 2048 or CONTROL.search(raw):
             raise IntentRejected("target is empty, too long or contains control characters")
         if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
-                           "cmd_injection_test", "rce_command", "post_recon"):
+                           "cmd_injection_test", "rce_command", "post_recon", "local_privesc_check"):
             return self._url(raw)
         if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec",
                            "kerberoast", "pass_the_hash", "dcsync"):
@@ -199,7 +199,8 @@ class IntentValidator:
 
     def _check_scope(self, target: str, intent_type: str) -> None:
         check = urlparse(target).hostname if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
-                                                             "cmd_injection_test", "rce_command", "post_recon") else target
+                                                             "cmd_injection_test", "rce_command", "post_recon",
+                                                             "local_privesc_check") else target
         if check is None:
             raise IntentRejected("could not determine target host")
         if ":" in check and not check.startswith("["):
@@ -358,11 +359,11 @@ class IntentValidator:
             if command not in LATERAL_COMMANDS:
                 raise IntentRejected(f"rce_command command must be one of {', '.join(sorted(LATERAL_COMMANDS))}")
             return {"vector": vector, "command": command}
-        if intent_type == "post_recon":
+        if intent_type in ("post_recon", "local_privesc_check"):
             self._keys(payload, {"vector"})
             vector = payload.get("vector")
             if vector not in ("sqlmap", "commix", "webshell"):
-                raise IntentRejected("post_recon vector must be sqlmap, commix or webshell")
+                raise IntentRejected(f"{intent_type} vector must be sqlmap, commix or webshell")
             return {"vector": vector}
         raise IntentRejected(f"no payload validator for {intent_type}")
 

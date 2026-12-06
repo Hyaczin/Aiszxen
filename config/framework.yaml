@@ -56,6 +56,7 @@ offensive:
     - exploit_run
     - rce_command
     - post_recon
+    - local_privesc_check
     - credential_validation
     - lateral_exec
     - kerberoast

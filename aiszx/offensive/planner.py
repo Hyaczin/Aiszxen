@@ -49,7 +49,7 @@ class Planner:
         if task.objective == "web":
             candidates = [c for c in candidates if c.type in
                           ("http_probe", "content_discovery", "vuln_scan", "sqli_test", "cmd_injection_test",
-                           "exploit_check", "rce_command", "post_recon")]
+                           "exploit_check", "rce_command", "post_recon", "local_privesc_check")]
         return Plan(candidates, notes)
 
     # -- phases --------------------------------------------------------------
@@ -215,10 +215,16 @@ class Planner:
             host = fh.value.get("host") or task.pinned_address or task.target_name
             if not url or vector not in ("sqlmap", "commix", "webshell"):
                 continue
+            anchor = [self._anchor(fh)]
             candidates.append(IntentCandidate(
                 type="post_recon", target=url, payload={"vector": vector}, confidence="medium",
                 rationale=f"Run read-only post-exploitation enumeration through the foothold on {host}.",
-                anchors=[self._anchor(fh)],
+                anchors=anchor,
+            ))
+            candidates.append(IntentCandidate(
+                type="local_privesc_check", target=url, payload={"vector": vector}, confidence="medium",
+                rationale=f"Enumerate local privilege-escalation candidates through the foothold on {host}.",
+                anchors=anchor,
             ))
         if not candidates:
             notes.append("no confirmed foothold yet; post-exploitation waits for one")

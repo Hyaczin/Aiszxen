@@ -17,7 +17,7 @@
 
 ## Offensive subsystem (Milestone 12)
 
-- **The intent catalogue is a starting set** — `http_probe`, `content_discovery`, `vuln_scan`, `sqli_test`, `cmd_injection_test`, `exploit_check`, `exploit_run`, `rce_command`, `post_recon`, `credential_validation`, `lateral_exec`, `kerberoast`, `pass_the_hash`, `dcsync` (and `persistence`, blocked). Add more by extending `aiszx/offensive/models.py` and adding an adapter.
+- **The intent catalogue is a starting set** — `http_probe`, `content_discovery`, `vuln_scan`, `sqli_test`, `cmd_injection_test`, `exploit_check`, `exploit_run`, `rce_command`, `post_recon`, `local_privesc_check`, `credential_validation`, `lateral_exec`, `kerberoast`, `pass_the_hash`, `dcsync` (and `persistence`, blocked). Add more by extending `aiszx/offensive/models.py` and adding an adapter.
 - **No automatic retry** of failed intents yet: `OffensiveStore.requeue_failed` exists but the runner does not drive it.
 - **No finding-verification gate yet**: adapter facts and assets are recorded in the exploration graph, but turning them into confirmed findings is a later step.
 - **Intents execute up to `offensive.budget.max_concurrent_workers` at once**, but the tool execution stays off the database; results are recorded by a single writer.
