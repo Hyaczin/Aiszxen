@@ -147,6 +147,41 @@ class Planner:
                                f"for {cred.value.get('username')} over {protocol}."),
                     anchors=[f"asset:credential:{cred.key}"],
                 ))
+            domain = cred.value.get("domain", "")
+            if domain:
+                candidates.append(IntentCandidate(
+                    type="kerberoast", target=host,
+                    payload={"domain": domain, "username": cred.value.get("username"),
+                             "password": cred.value.get("password")},
+                    confidence="medium",
+                    rationale=(f"Kerberoast the domain {domain} using the validated account "
+                               f"{cred.value.get('username')} to look for weak service accounts."),
+                    anchors=[f"asset:credential:{cred.key}"],
+                ))
+                if cred.value.get("admin"):
+                    candidates.append(IntentCandidate(
+                        type="dcsync", target=host,
+                        payload={"domain": domain, "username": cred.value.get("username"),
+                                 "password": cred.value.get("password")},
+                        confidence="low",
+                        rationale=(f"The validated account {cred.value.get('username')} has admin rights; "
+                                   "replicate the domain credentials via DCSync."),
+                        anchors=[f"asset:credential:{cred.key}"],
+                    ))
+        for h in assets.get("hash", []):
+            if h.value.get("kind") != "nt":
+                continue
+            host = h.value.get("host") or task.pinned_address or task.target_name
+            candidates.append(IntentCandidate(
+                type="pass_the_hash", target=host,
+                payload={"protocol": "smb", "username": h.value.get("username"),
+                         "hash": h.value.get("hash"), "domain": h.value.get("domain", ""),
+                         "command": "whoami"},
+                confidence="medium",
+                rationale=(f"Use the replicated NTLM hash for {h.value.get('username')} to move laterally "
+                           f"to {host}."),
+                anchors=[f"asset:hash:{h.key}"],
+            ))
         if task.objective in ("credentials", "ad", "full"):
             notes.append("credential and AD attacks need supplied credentials; none were added automatically")
         return candidates

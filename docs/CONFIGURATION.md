@@ -60,6 +60,9 @@ The goal-driven offensive subsystem is configured under the `offensive:` key in 
 | `offensive.require_authorisation_ref` | `true` | refuse to start a task unless the engagement has an authorisation reference |
 | `offensive.allow_exploitation` | `false` | allow `msfconsole run` (always intrusive and approval-gated) |
 | `offensive.allow_post_exploitation` | `false` | allow command execution with validated credentials |
+| `offensive.allow_kerberoasting` | `false` | allow `GetUserSPNs` (Kerberoasting) |
+| `offensive.allow_pass_the_hash` | `false` | allow `netexec -H` (lateral movement with an NTLM hash) |
+| `offensive.allow_dcsync` | `false` | allow `secretsdump -just-dc` (DCSync) |
 | `offensive.approvals.assisted` | `all` | approval policy for `--mode assisted` |
 | `offensive.approvals.semi_auto_risks` | `intrusive, destructive` | risks that still need approval in semi-auto |
 | `offensive.approvals.auto_risks` | *(empty)* | risks that need approval in auto (intrusive/destructive always do) |

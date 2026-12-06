@@ -41,6 +41,9 @@ offensive:
   require_authorisation_ref: true   # refuse to start unless the engagement has an authorisation reference
   allow_exploitation: false         # msfconsole `run` (always intrusive and approval-gated)
   allow_post_exploitation: false    # netexec command execution with validated credentials
+  allow_kerberoasting: false        # GetUserSPNs: request service tickets and extract their TGS hashes
+  allow_pass_the_hash: false        # netexec -H: authenticate with an NTLM hash (lateral movement)
+  allow_dcsync: false               # secretsdump -just-dc: replicate credentials from a domain controller
   allow_persistence: false          # not implemented; reserved so a future adapter cannot silently enable it
   allow_destructive: false          # no destructive adapter exists; a future one stays disabled by default
   allowed_intent_types:
@@ -52,6 +55,9 @@ offensive:
     - exploit_run
     - credential_validation
     - lateral_exec
+    - kerberoast
+    - pass_the_hash
+    - dcsync
     - persistence
   blocked_intent_types: [persistence]
   approvals:

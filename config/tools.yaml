@@ -212,6 +212,43 @@ tools:
     version_cmd: [-V]
     version_regex: 'iproute2[- ](?:ss)?(\d[\w.]*)'
 
+  nuclei:
+    description: Vulnerability scanner (template-driven)
+    binaries: [nuclei]
+    apt: nuclei
+    pipx: nuclei
+    version_cmd: [-version]
+    version_regex: 'v(\d+\.\d+(?:\.\d+)?)'
+
+  sqlmap:
+    description: SQL injection testing
+    binaries: [sqlmap]
+    apt: sqlmap
+    pipx: sqlmap
+    version_cmd: [--version]
+    version_regex: 'sqlmap/(\d+\.\d+(?:\.\d+)?)'
+
+  msfconsole:
+    description: Metasploit console (bounded checks and restricted exploits)
+    binaries: [msfconsole]
+    apt: metasploit-framework
+    version_cmd: [--version]
+    version_regex: 'Framework Version:\s*(\d+\.\d+(?:\.\d+)?)'
+
+  impacket-getuserspns:
+    description: Impacket GetUserSPNs (Kerberoasting)
+    binaries: [impacket-GetUserSPNs, GetUserSPNs.py]
+    apt: impacket-scripts
+    pipx: impacket
+    notes: Same impacket package; APT installs impacket-GetUserSPNs, pipx installs GetUserSPNs.py.
+
+  impacket-secretsdump:
+    description: Impacket secretsdump (DCSync credential replication)
+    binaries: [impacket-secretsdump, secretsdump.py]
+    apt: impacket-scripts
+    pipx: impacket
+    notes: Same impacket package; APT installs impacket-secretsdump, pipx installs secretsdump.py.
+
 # What each group of future modules needs. `tools check` reports readiness.
 #   requires      all must be available
 #   requires_any  at least one must be available

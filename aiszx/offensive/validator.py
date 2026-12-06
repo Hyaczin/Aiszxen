@@ -120,7 +120,8 @@ class IntentValidator:
             raise IntentRejected("target is empty, too long or contains control characters")
         if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test"):
             return self._url(raw)
-        if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec"):
+        if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec",
+                           "kerberoast", "pass_the_hash", "dcsync"):
             return self._hostport(raw)
         raise IntentRejected(f"no target validator for {intent_type}")
 
@@ -312,7 +313,45 @@ class IntentValidator:
                     raise IntentRejected(f"lateral command must be one of {', '.join(sorted(LATERAL_COMMANDS))}")
                 clean["command"] = command
             return clean
+        if intent_type == "kerberoast":
+            self._keys(payload, {"domain", "username", "password"})
+            return self._domain_creds(payload)
+        if intent_type == "pass_the_hash":
+            self._keys(payload, {"protocol", "username", "hash", "domain", "command"})
+            protocol = str(payload.get("protocol", "smb")).lower()
+            if protocol not in ("smb", "winrm"):
+                raise IntentRejected("pass_the_hash protocol must be smb or winrm")
+            username = payload.get("username")
+            if not isinstance(username, str) or not SAFE_USER.fullmatch(username):
+                raise IntentRejected("username is invalid")
+            hash_value = payload.get("hash")
+            if not isinstance(hash_value, str) or not re.fullmatch(r"[A-Fa-f0-9]{32}(:[A-Fa-f0-9]{32})?", hash_value):
+                raise IntentRejected("hash must be an NTLM hash (LM:NT or NT only)")
+            domain = payload.get("domain", "")
+            if domain and (not isinstance(domain, str) or not SAFE_USER.fullmatch(str(domain))):
+                raise IntentRejected("domain is invalid")
+            command = payload.get("command", "whoami")
+            if command not in LATERAL_COMMANDS:
+                raise IntentRejected(f"pass_the_hash command must be one of {', '.join(sorted(LATERAL_COMMANDS))}")
+            return {"protocol": protocol, "username": username, "hash": hash_value,
+                    **( {"domain": str(domain)} if domain else {}), "command": command}
+        if intent_type == "dcsync":
+            self._keys(payload, {"domain", "username", "password"})
+            return self._domain_creds(payload)
         raise IntentRejected(f"no payload validator for {intent_type}")
+
+    @staticmethod
+    def _domain_creds(payload: dict[str, Any]) -> dict[str, Any]:
+        domain = payload.get("domain")
+        username = payload.get("username")
+        password = payload.get("password")
+        if not isinstance(domain, str) or not SAFE_USER.fullmatch(domain):
+            raise IntentRejected("domain is invalid")
+        if not isinstance(username, str) or not SAFE_USER.fullmatch(username):
+            raise IntentRejected("username is invalid")
+        if not isinstance(password, str) or not (1 <= len(password) <= 256) or CONTROL.search(password):
+            raise IntentRejected("password must be 1-256 characters without control characters")
+        return {"domain": domain, "username": username, "password": password}
 
     @staticmethod
     def _keys(payload: dict[str, Any], allowed: set[str]) -> None:

@@ -91,6 +91,9 @@ FRAMEWORK_SCHEMA: dict[str, Any] = {
         "require_authorisation_ref": bool,
         "allow_exploitation": bool,
         "allow_post_exploitation": bool,
+        "allow_kerberoasting": bool,
+        "allow_pass_the_hash": bool,
+        "allow_dcsync": bool,
         "allow_persistence": bool,
         "allow_destructive": bool,
         "allowed_intent_types": ListOf(str),
@@ -255,6 +258,9 @@ class OffensiveConfig:
     require_authorisation_ref: bool
     allow_exploitation: bool
     allow_post_exploitation: bool
+    allow_kerberoasting: bool
+    allow_pass_the_hash: bool
+    allow_dcsync: bool
     allow_persistence: bool
     allow_destructive: bool
     allowed_intent_types: tuple[str, ...]
@@ -388,6 +394,9 @@ def _build(merged: dict[str, Any], *, data_dir: Path, user_config_dir: Path, sou
             require_authorisation_ref=off["require_authorisation_ref"],
             allow_exploitation=off["allow_exploitation"],
             allow_post_exploitation=off["allow_post_exploitation"],
+            allow_kerberoasting=off["allow_kerberoasting"],
+            allow_pass_the_hash=off["allow_pass_the_hash"],
+            allow_dcsync=off["allow_dcsync"],
             allow_persistence=off["allow_persistence"],
             allow_destructive=off["allow_destructive"],
             allowed_intent_types=tuple(off["allowed_intent_types"]),

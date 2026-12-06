@@ -32,6 +32,9 @@ def _config(**overrides) -> OffensiveConfig:
         require_authorisation_ref=True,
         allow_exploitation=False,
         allow_post_exploitation=False,
+        allow_kerberoasting=False,
+        allow_pass_the_hash=False,
+        allow_dcsync=False,
         allow_persistence=False,
         allow_destructive=False,
         allowed_intent_types=tuple(INTENT_TYPES),
@@ -91,6 +94,30 @@ def test_validator_rejects_url_with_credentials():
     v = _validator()
     candidate = IntentCandidate(type="http_probe", target="http://user:pass@app.lab.local/", payload={}, rationale="x")
     with pytest.raises(IntentRejected, match="credentials"):
+        v.validate(candidate, mode="auto")
+
+
+def test_validator_blocks_kerberoast_when_disabled():
+    v = _validator()
+    candidate = IntentCandidate(type="kerberoast", target="10.10.10.5",
+                                payload={"domain": "corp.local", "username": "svc", "password": "p"}, rationale="x")
+    with pytest.raises(IntentRejected, match="kerberoast"):
+        v.validate(candidate, mode="auto")
+
+
+def test_validator_accepts_kerberoast_when_enabled_and_requires_approval():
+    v = _validator(_config(allow_kerberoasting=True))
+    candidate = IntentCandidate(type="kerberoast", target="10.10.10.5",
+                                payload={"domain": "corp.local", "username": "svc", "password": "p"}, rationale="x")
+    out = v.validate(candidate, mode="auto")
+    assert out.risk == "intrusive" and out.approval_required is True
+
+
+def test_validator_rejects_bad_ntlm_hash():
+    v = _validator(_config(allow_pass_the_hash=True))
+    candidate = IntentCandidate(type="pass_the_hash", target="10.10.10.5",
+                                payload={"username": "u", "hash": "not-a-hash", "command": "whoami"}, rationale="x")
+    with pytest.raises(IntentRejected, match="hash"):
         v.validate(candidate, mode="auto")
 
 
