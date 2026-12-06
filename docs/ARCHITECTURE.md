@@ -1168,7 +1168,7 @@ A separate, bounded, goal-driven offensive capability (Milestone 12). It deliber
 
 - **Task** (`offensive_tasks`): a goal + objective (`web|full|credentials|ad|custom`), mode (`assisted|semi_auto|auto`), phase, and an action budget. Status: `created → running → waiting_approval / completed / failed / budget_exhausted / stopped`.
 - **Intent** (`offensive_intents`): a validated, typed action (type, target, payload, risk, phase) with lifecycle `proposed → pending_approval / approved → running → completed / failed / denied / cancelled / superseded`. A fingerprint (type + target + payload) deduplicates repeat proposals.
-- **Intent types** (`INTENT_TYPES`): `http_probe`, `content_discovery`, `vuln_scan`, `sqli_test`, `exploit_check`, `exploit_run`, `credential_validation`, `lateral_exec` (and `persistence`, blocked). Each declares its phase, risk and `enabled_setting`.
+- **Intent types** (`INTENT_TYPES`): `http_probe`, `content_discovery`, `vuln_scan`, `sqli_test`, `cmd_injection_test`, `exploit_check`, `exploit_run`, `rce_command`, `post_recon`, `local_privesc_check`, `credential_validation`, `lateral_exec`, `kerberoast`, `pass_the_hash`, `dcsync` (and `persistence`, blocked). Each declares its phase, risk and `enabled_setting`.
 - **Exploration graph** (`offensive_exploration_nodes` / `_edges`): `goal → intent → fact / asset / finding` edges (`plans`, `anchors`, `requires`, `produces`, `supports`).
 
 ### 24.2 Planner (`aiszx/offensive/planner.py`)
