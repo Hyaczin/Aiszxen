@@ -1,10 +1,10 @@
-# Aiszx — Architecture Review & Design
+# Aiszxen — Architecture Review & Design
 
 **Status:** Approved 2026-11-25. Milestones 1–11 implemented (version 1.2.2). Implementation notes are in §13 to §19, §21 and §23; the Milestone 10 plan is §20, the Milestone 11 plan and notes are §22–23.
 **Date:** 2026-11-25
 **Scope of this document:** Section 21 of the project specification — architecture review, improvements, final layout, schema, module interface, orchestration, recovery, tool detection, challenges and phased plan.
 
-Aiszx is a human-in-the-loop reconnaissance, enumeration and assessment framework for authorised testing on Parrot Security OS. It automates repetitive collection and organisation work. It never exploits, attacks credentials or performs destructive actions on its own.
+Aiszxen is a human-in-the-loop reconnaissance, enumeration and assessment framework for authorised testing on Parrot Security OS. It automates repetitive collection and organisation work. It never exploits, attacks credentials or performs destructive actions on its own.
 
 ---
 
@@ -95,7 +95,7 @@ The current workspace is on **Windows**, while the runtime target is **Parrot OS
 ### 3.1 Source tree
 
 ```
-Aiszx/
+Aiszxen/
 ├── pentest.py                      # Thin entry point → aiszx.cli.main:main()
 ├── install.sh                      # Parrot bootstrap: venv, deps, init, tool check (no silent installs)
 ├── requirements.txt                # PyYAML, Jinja2
@@ -1058,13 +1058,13 @@ Each milestone ends with: working code, tests passing on Windows and Linux (unit
 
 ## 19. Milestone 9 implementation notes
 
-- **Crash recovery.** A real-process test (`tests/crash_driver.py`) kills Aiszx with SIGKILL / TerminateProcess during a scan. `reconcile` detects the dead owner (pid, host and boot id) and marks the units `INTERRUPTED`. Stale locks are reaped, and `resume` continues with `nmap --resume`.
+- **Crash recovery.** A real-process test (`tests/crash_driver.py`) kills Aiszxen with SIGKILL / TerminateProcess during a scan. `reconcile` detects the dead owner (pid, host and boot id) and marks the units `INTERRUPTED`. Stale locks are reaped, and `resume` continues with `nmap --resume`.
 - **Bug fixed by that test.** Workers post events that only the main thread writes to the database, so a crash can happen after an attempt directory was created but before the attempt was recorded. Before the fix, resume then started "attempt 1" again and wrote into the existing `attempt-01`. The executor now never reuses an existing attempt directory, and it offers the newest leftover one as the previous attempt (for `--resume`).
 - **Disk space.** `orchestrator.min_free_mb` (default 200) is checked in `_preflight` before every `run` / `resume`. Nothing is created when the check fails.
 - **Corrupted state.** `gather` records unreadable `parsed/result.json` files (`Knowledge.unreadable`) and falls back to the previous completed result of the same unit. `assess` and `report` list them as limitations. `doctor` runs `PRAGMA quick_check` and `foreign_key_check` and compares the recorded run directories with the disk.
 - **doctor** (`aiszx.maintenance.doctor`) is strictly read-only. Every check yields OK, INFO, WARN or FAIL plus a fix command. A crashing check becomes a FAIL entry instead of aborting the others.
 - **backup** (`aiszx.maintenance.backup`) uses the SQLite online backup API for the database and adds `engagements/` (and optionally logs) to a mode-0600 tar.gz with a manifest and a `.sha256` file. It refuses to write inside the data directory. `--verify` checks the hash, the manifest, path safety and `PRAGMA integrity_check`. Restore is manual by design (DEPLOYMENT.md §5).
-- **workspace stats** (§1.5 D6) is read-only. Aiszx never deletes evidence.
+- **workspace stats** (§1.5 D6) is read-only. Aiszxen never deletes evidence.
 - **install.sh** routes every state-changing step through `run()`, so `--dry-run` is exact. `--check` changes nothing. A normal install ends with `doctor`. No security tools or OS packages are installed by the script.
 - **Integration tests** (`pytest -m integration`, Linux) run the real pipeline: nmap, then curl, then assess, report, compare and backup, against an `http.server` the test starts on 127.0.0.1. They also check that a session cookie set by that server is redacted from all reports.
 - **Deviation:** the integration suite uses a local web server only. Local SSH, FTP and SMB servers would need root or extra packages on the test machine. Those modules are covered by fake-tool unit tests built from real tool output.
@@ -1120,7 +1120,7 @@ Real use should drive the final list: findings from your next few boxes (command
 
 ## 22. Milestone 11 plan: coverage ledger and engagement report (proposed and implemented 2026-12-06)
 
-**Goal.** Make it possible to answer, for one target or a whole engagement, "what did we actually check, what did it find, and what is still open?" This addresses the documented limitation that reports cover one target ([LIMITATIONS](LIMITATIONS.md)). The idea comes from an external comparison with ARTEX's coverage ledger. Nothing here adds scanning: it is bookkeeping and reporting over data Aiszx already stores.
+**Goal.** Make it possible to answer, for one target or a whole engagement, "what did we actually check, what did it find, and what is still open?" This addresses the documented limitation that reports cover one target ([LIMITATIONS](LIMITATIONS.md)). The idea comes from an external comparison with ARTEX's coverage ledger. Nothing here adds scanning: it is bookkeeping and reporting over data Aiszxen already stores.
 
 **What already exists (not re-done):** every module unit records its state, skip reason, error class and message, exit code, and start and end times (`module_executions`, migration `0003`). Findings have stable fingerprint IDs, analyst classifications and first- and last-seen times (`findings`, migration `0006`), and their evidence refs name the run, module and unit (`Observation.ref()` in `aiszx/assessment/knowledge.py`). The target report already lists incomplete checks (Limitations section) and recommended manual steps (Investigation section). Since 1.1.1, `compare` selects runs by completed module, and reports show the scope recorded by each run.
 
@@ -1139,7 +1139,7 @@ Real use should drive the final list: findings from your next few boxes (command
 
 - SARIF export and an overall complete/partial/failed status per run: candidates for a later milestone (they build on A).
 - PDF output (print the HTML, as today) and any web dashboard.
-- Automatic remediation or anything else that acts on targets: Aiszx stays assist-only and never exploits.
+- Automatic remediation or anything else that acts on targets: Aiszxen stays assist-only and never exploits.
 
 ### 22.3 Decisions (answered 2026-12-06)
 
@@ -1157,3 +1157,38 @@ Real use should drive the final list: findings from your next few boxes (command
 - **Engagement report** (`aiszx/reporting/engagement.py`, `Reporter.run_engagement`): for each target from `targets().list(eng)`, the current scope decision decides whether it is reported. A target's latest completed report is stale when a completed unit or assessment is newer (by `ended_at`, or created after the report by rowid, which breaks same-second ties), or when analyst classifications or coverage verdicts were updated after it started. Fresh targets get an in-memory `ReportBuilder` model, so both reports always read the same data. The overview is an execution with `target_id` NULL, like `discover`. Links are paths relative to the engagement directory, rendered with the existing `link` filter. `render()` gained a `template` argument (`report` or `engagement`).
 - **CLI:** `coverage list|mark` (new `coverage_cmd.py`); `report` takes an optional TARGET or `--all` (exactly one); `history` shows DURATION per run and per unit, and `duration_s` in `--json`.
 - **Tests:** `tests/unit/test_coverage_m11.py` (duration helpers, every derivation case including false positives and newer failed attempts, verdict precedence, staleness, note handling, the Coverage section with an escaped analyst note, the engagement report over an assessed, an unreported and an out-of-scope target with link checks and refresh rules, CLI, migration).
+
+---
+
+## 24. Offensive subsystem
+
+A separate, bounded, goal-driven offensive capability (Milestone 12). It deliberately does **not** reuse the reconnaissance/enumeration orchestrator: an offensive task owns its own exploration graph, approval queue, action budget and evidence, and its findings land in the shared `findings` table with `origin='offensive'` (so `assess` never marks them "not reproduced" — it only reconciles findings it produced itself).
+
+### 24.1 Model (`aiszx/offensive/models.py`)
+
+- **Task** (`offensive_tasks`): a goal + objective (`web|full|credentials|ad|custom`), mode (`assisted|semi_auto|auto`), phase, and an action budget. Status: `created → running → waiting_approval / completed / failed / budget_exhausted / stopped`.
+- **Intent** (`offensive_intents`): a validated, typed action (type, target, payload, risk, phase) with lifecycle `proposed → pending_approval / approved → running → completed / failed / denied / cancelled / superseded`. A fingerprint (type + target + payload) deduplicates repeat proposals.
+- **Intent types** (`INTENT_TYPES`): `http_probe`, `content_discovery`, `vuln_scan`, `sqli_test`, `exploit_check`, `exploit_run`, `credential_validation`, `lateral_exec` (and `persistence`, blocked). Each declares its phase, risk and `enabled_setting`.
+- **Exploration graph** (`offensive_exploration_nodes` / `_edges`): `goal → intent → fact / asset / finding` edges (`plans`, `anchors`, `requires`, `produces`, `supports`).
+
+### 24.2 Planner (`aiszx/offensive/planner.py`)
+
+Deterministic per-phase planning. It never guesses credentials or invents targets: it only proposes actions whose preconditions exist in the graph. An optional LLM planner (not implemented) would feed the same validator.
+
+### 24.3 Validator (`aiszx/offensive/validator.py`)
+
+The only path from a plan to an action. It re-checks the target against the engagement scope, validates URLs/hosts/payloads (no credentials in URLs, no cloud-metadata hosts, no traversal), enforces `allowed/blocked_intent_types` and `enabled_setting`, and computes `approval_required` from the risk and the task mode. Rejections are never silently "fixed up".
+
+### 24.4 Runner (`aiszx/offensive/runner.py`) and CLI (`offensive`)
+
+The loop: plan → validate → store (`approved` / `pending_approval` / `denied`) → claim approved intents → execute → record assets/facts/evidence → advance phase, or wait for approval / stop on budget.
+
+Concurrency follows the orchestrator's pattern: worker threads run the tool (subprocess-bound) off the database — `adapters.execute()` is database-free and `ToolContext.run()` takes a precomputed scope policy — and the main thread persists results (single SQLite writer). Intents are leased via `OffensiveStore.claim`, so two runners cannot execute the same intent.
+
+### 24.5 Schema (migration `0009_offensive.sql`, schema v9)
+
+`offensive_tasks`, `offensive_assets`, `offensive_intents`, `offensive_approvals`, `offensive_exploration_nodes`, `offensive_exploration_edges`, `offensive_evidence`, `offensive_events`, plus `findings.origin` / `origin_ref`.
+
+### 24.6 Deviations from the research notes
+
+The design in `research/` describes a much larger agentic loop. This implementation keeps the safety-critical core (planner, validator, adapters, approvals, graph) and defers the LLM planner, the finding-verification gate and automatic retries.

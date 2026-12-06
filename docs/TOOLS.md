@@ -1,6 +1,6 @@
 # Tool management
 
-Aiszx doesn't bundle any security tools. It finds the ones already on your Parrot system, records how each was installed and which version it is, checks that it actually runs, and tells you what is missing and why. It only installs something after you confirm.
+Aiszxen doesn't bundle any security tools. It finds the ones already on your Parrot system, records how each was installed and which version it is, checks that it actually runs, and tells you what is missing and why. It only installs something after you confirm.
 
 ## Commands
 
@@ -20,7 +20,7 @@ Every run is saved to the database (current state) and as a JSON snapshot in `~/
 | Status | Meaning |
 |--------|---------|
 | `ok` | Found, runs, and the version is acceptable (or unknown, with a note). |
-| `missing` | Not found anywhere Aiszx looks. |
+| `missing` | Not found anywhere Aiszxen looks. |
 | `broken` | Found but unusable: it can't execute, it hangs, a companion program is missing, its interpreter (e.g. pyenv 2.7) is missing, or the APT package is installed but its binary is gone. |
 | `incompatible` | Runs, but is older than the registry's `min_version`. |
 
@@ -34,8 +34,8 @@ Every run is saved to the database (current state) and as a JSON snapshot in `~/
    - **git**: inside a git working tree (the commit is read from `.git`).
    - **venv**: inside a Python virtual environment.
    - **path**: anything else.
-3. **Which one is used.** If a tool is installed more than once, the copy on your `PATH` wins and the others are listed as a note. Aiszx never installs a second copy of something that already works.
-4. **Version and health.** Aiszx runs the registry's `version_cmd` with a 10 s timeout, in parallel. If the version can't be parsed, it falls back to the dpkg or pipx package version. It then checks `health_requires` and `min_version`.
+3. **Which one is used.** If a tool is installed more than once, the copy on your `PATH` wins and the others are listed as a note. Aiszxen never installs a second copy of something that already works.
+4. **Version and health.** Aiszxen runs the registry's `version_cmd` with a 10 s timeout, in parallel. If the version can't be parsed, it falls back to the dpkg or pipx package version. It then checks `health_requires` and `min_version`.
 5. **Interpreters.** Python scripts run through their interpreter:
    - `interpreter: "pyenv:2.7"` picks the newest installed pyenv 2.7.x.
    - A non-executable `.py` file defaults to `python3`.
@@ -70,7 +70,7 @@ Before applying, make sure you understand:
 - **Any local user** can then send raw packets through nmap. That is fine on your single-user Parrot VM, but don't do it on shared machines.
 - Nmap has to be started with `--privileged` to use the capabilities. The reconnaissance modules (Milestone 4) do this automatically when the mode is `capabilities`.
 - **An `apt upgrade` of nmap removes the capabilities.** `tools check` will show `unprivileged` again; just re-run `--apply`.
-- `getcap` and `setcap` come from `libcap2-bin` and live in `/usr/sbin`. Aiszx looks there even though it isn't on a normal user's PATH.
+- `getcap` and `setcap` come from `libcap2-bin` and live in `/usr/sbin`. Aiszxen looks there even though it isn't on a normal user's PATH.
 
 ## Customising the registry
 

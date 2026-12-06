@@ -21,6 +21,12 @@ SAFE_EXEC_COMMANDS = ("id", "whoami", "hostname")
 
 
 def execute(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    """Run one intent's bounded command and parse it.
+
+    This is deliberately database-free: it builds the command, runs the subprocess and parses the
+    output, and returns the outcome. The caller records preconditions, the attempt and any resulting
+    assets on its own (single-writer) thread, so ``execute`` is safe to run from a worker thread.
+    """
     handler = {
         "http_probe": http_probe,
         "content_discovery": content_discovery,
@@ -34,10 +40,7 @@ def execute(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     }.get(intent.type)
     if handler is None:
         raise IntentError(f"no adapter for intent type {intent.type!r}")
-    ctx.record_context(intent)
-    outcome = handler(intent, ctx)
-    ctx.record(intent, outcome)
-    return outcome
+    return handler(intent, ctx)
 
 
 # -- web ---------------------------------------------------------------------
@@ -53,7 +56,7 @@ def http_probe(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         argv=[
             "-sS", "-k", "--max-redirs", "0", "--path-as-is",
             "--connect-timeout", "10", "--max-time", "20", "--max-filesize", "2097152",
-            "-A", "Aiszx/1.0 (scope-checked offensive assessment)",
+            "-A", "Aiszxen/1.0 (scope-checked offensive assessment)",
             "-D", str(headers), "-o", str(body), "-w", "%{http_code}\\n%{content_type}\\n%{size_download}\\n%{url_effective}\\n",
             url,
         ],
@@ -80,7 +83,7 @@ def http_probe(intent: Intent, ctx: ToolContext) -> ToolOutcome:
              "headers_file": headers.name, "body_file": body.name}
     result.summary = f"HTTP {status or '?'} {content_type or ''} {('title=' + title) if title else ''}".strip()
     result.facts.append(IntentFact("http.status", value, "http_probe"))
-    result.assets.append(AssetCandidate("endpoint", f"endpoint:{effective or url}", value))
+    result.assets.append(AssetCandidate("endpoint", effective or url, value))
     if server:
         result.assets.append(AssetCandidate("technology", f"technology:server:{server}", {"name": server, "source": "header"}))
     if powered:
@@ -119,7 +122,7 @@ def content_discovery(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         path, status, size = m.group(1), int(m.group(2)), _int(m.group(3))
         found.append({"path": path, "status": status, "size": size})
         full = url.rstrip("/") + path
-        result.assets.append(AssetCandidate("endpoint", f"endpoint:{full}", {
+        result.assets.append(AssetCandidate("endpoint", full, {
             "url": full, "status": status, "size": size, "source": "content_discovery"}))
     result.summary = f"content discovery on {url}: {len(found)} path(s) returned a response"
     result.facts.append(IntentFact("web.paths", {"url": url, "paths": found[:500], "count": len(found)}, "content_discovery"))

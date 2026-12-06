@@ -53,46 +53,45 @@ class Planner:
 
     # -- phases --------------------------------------------------------------
     def _recon(self, task: Task, assets: dict[str, list[Asset]], notes: list[str]) -> list[IntentCandidate]:
-        urls = self._urls(assets)
-        if not urls:
-            # If recon found a web service but no endpoint rows survived, probe the conventional roots once.
-            schemes = ["http", "https"]
-            host = task.pinned_address or task.target_name
-            if ":" in host and not host.startswith("["):
-                host = f"[{host}]"
-            urls = [f"{scheme}://{host}/" for scheme in schemes]
-            notes.append("no endpoint assets yet; probing conventional web roots")
+        if assets.get("endpoint"):
+            return []  # a baseline endpoint already exists; recon has nothing more to propose
+        # No endpoint rows yet: probe the conventional web roots once.
+        schemes = ["http", "https"]
+        host = task.pinned_address or task.target_name
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        notes.append("no endpoint assets yet; probing conventional web roots")
         return [
             IntentCandidate(
-                type="http_probe", target=url, payload={}, confidence="high",
-                rationale=f"Establish the HTTP baseline for {url} before any active testing.",
-                anchors=[f"asset:endpoint:{url}"] if store_asset(assets, "endpoint", url) else [],
+                type="http_probe", target=f"{scheme}://{host}/", payload={}, confidence="high",
+                rationale=f"Establish the HTTP baseline for {scheme}://{host}/ before any active testing.",
             )
-            for url in urls[:8]
+            for scheme in schemes
         ]
 
     def _enum(self, task: Task, assets: dict[str, list[Asset]], notes: list[str]) -> list[IntentCandidate]:
-        urls = [u for u in self._urls(assets) if self._is_interesting_url(assets, u)]
+        endpoints = [a for a in assets.get("endpoint", []) if self._interesting(a)]
         candidates: list[IntentCandidate] = []
-        for url in urls[:3]:
+        for asset in endpoints[:5]:
+            url = asset.value.get("url") or ""
+            anchor = [self._anchor(asset)]
             candidates.append(IntentCandidate(
                 type="content_discovery", target=url, payload={}, confidence="medium",
                 rationale=f"Enumerate content below {url} using a bounded wordlist.",
-                anchors=[f"asset:endpoint:{url}"],
+                anchors=anchor,
             ))
-        for url in urls[:5]:
             candidates.append(IntentCandidate(
                 type="vuln_scan", target=url, payload={"severities": list(self.config.nuclei_severities)},
                 confidence="medium",
                 rationale=f"Check {url} for known vulnerabilities with nuclei templates for the configured severities.",
-                anchors=[f"asset:endpoint:{url}"],
+                anchors=anchor,
             ))
-        for url in self._parameterised_urls(assets)[:3]:
-            candidates.append(IntentCandidate(
-                type="sqli_test", target=url, payload={"technique": "B"}, confidence="low",
-                rationale=f"Test the query parameters of {url} for SQL injection with a bounded request profile.",
-                anchors=[f"asset:endpoint:{url}"],
-            ))
+            if parse_qsl(urlparse(url).query, keep_blank_values=True):
+                candidates.append(IntentCandidate(
+                    type="sqli_test", target=url, payload={"technique": "B"}, confidence="low",
+                    rationale=f"Test the query parameters of {url} for SQL injection with a bounded request profile.",
+                    anchors=anchor,
+                ))
         if not candidates:
             notes.append("no eligible web endpoints for enumeration")
         return candidates
@@ -156,6 +155,18 @@ class Planner:
         # Post-exploitation is planned by _attack only after a validated credential; keep post empty otherwise.
         notes.append("no further post-exploitation actions are safe to plan automatically")
         return []
+
+    @staticmethod
+    def _anchor(asset: Asset) -> str:
+        """The exploration-graph node id for an asset; anchors must match what ``OffensiveStore.add_asset`` creates."""
+        return f"asset:{asset.kind}:{asset.key}"
+
+    @staticmethod
+    def _interesting(asset: Asset) -> bool:
+        status = asset.value.get("status")
+        ctype = (asset.value.get("content_type") or "").lower()
+        return status in (200, 201, 204, 301, 302, 307, 308, 401, 403) and (
+            not ctype or any(t in ctype for t in ("html", "text", "json", "xml", "javascript")))
 
     # -- helpers -------------------------------------------------------------
     @staticmethod

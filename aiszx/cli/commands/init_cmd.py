@@ -45,7 +45,7 @@ def handle(ctx: AppContext, args: argparse.Namespace) -> int:
     else:
         schema = f"v{db.user_version()} (up to date)"
     user_file = cfg.user_config_dir / "framework.yaml"
-    print(f"Aiszx {__version__} initialised")
+    print(f"Aiszxen {__version__} initialised")
     print(kv([
         ("data directory", cfg.data_dir),
         ("database", f"{cfg.db_path} — schema {schema}"),

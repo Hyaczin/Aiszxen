@@ -65,7 +65,7 @@ def _stop(pid: int) -> None:
 
 
 def test_hard_kill_mid_scan_then_resume(app, tmp_path):
-    """The Aiszx process dies without any cleanup (SIGKILL / TerminateProcess) while nmap is running."""
+    """The Aiszxen process dies without any cleanup (SIGKILL / TerminateProcess) while nmap is running."""
     pidfile = tmp_path / "nmap.pid"
     env = dict(os.environ, FAKE_NMAP_HANG="1", FAKE_NMAP_PIDFILE=str(pidfile))
     proc = subprocess.Popen([sys.executable, CRASH_DRIVER, str(tmp_path / "data"), str(tmp_path / "cfg"), TARGET,

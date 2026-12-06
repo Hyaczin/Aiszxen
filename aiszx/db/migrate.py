@@ -75,7 +75,7 @@ def migrate(db: Database, *, backup: bool = True) -> MigrationResult:
     latest = migrations[-1].version if migrations else 0
     if current > latest:
         raise DatabaseError(
-            f"database schema v{current} is newer than this version of Aiszx supports (v{latest}); upgrade Aiszx"
+            f"database schema v{current} is newer than this version of Aiszxen supports (v{latest}); upgrade Aiszxen"
         )
     result = MigrationResult(from_version=current, to_version=current)
     pending = [mig for mig in migrations if mig.version > current]
@@ -108,8 +108,8 @@ def require_current(db: Database) -> None:
     latest = latest_version()
     if current < latest:
         raise DatabaseError(
-            f"database schema is v{current} but this version of Aiszx expects v{latest}; "
+            f"database schema is v{current} but this version of Aiszxen expects v{latest}; "
             "run `python3 pentest.py init` to migrate (a backup is taken first)"
         )
     if current > latest:
-        raise DatabaseError(f"database schema v{current} is newer than supported (v{latest}); upgrade Aiszx")
+        raise DatabaseError(f"database schema v{current} is newer than supported (v{latest}); upgrade Aiszxen")

@@ -69,7 +69,7 @@ class ToolOutcome:
 
 class ToolContext:
     def __init__(self, app, task: Task, engagement: Engagement, store: OffensiveStore, run_dir: Path, *,
-                 cancel_event=None, progress=None) -> None:
+                 cancel_event=None, progress=None, policy=None) -> None:
         self.app = app
         self.task = task
         self.engagement = engagement
@@ -77,6 +77,7 @@ class ToolContext:
         self.run_dir = run_dir
         self.cancel = cancel_event
         self.progress = progress or (lambda s: None)
+        self.policy = policy  # precomputed scope policy: keeps tool execution off the database
         self._resolve = inventory_tool_resolver(app)
         self._resolutions: dict[str, Any] = {}
 
@@ -94,10 +95,8 @@ class ToolContext:
         return list(res.launch)
 
     def run(self, command: Command, *, out_dir: Path) -> ToolOutcome:
-        cost = self.cost()
-        budget = self.app.config.offensive.budget
-        if cost["intents"] > budget.max_intents:
-            raise BudgetExceeded(f"task budget exhausted ({cost['intents']}/{budget.max_intents} intents)")
+        # The action budget is enforced by the runner's loop; ``run`` itself stays off the database so
+        # it can execute on a worker thread.
         try:
             launch = self.launch(command.tool)
         except ToolUnavailableError as exc:
@@ -108,7 +107,7 @@ class ToolContext:
             if raw and "/" not in raw and raw != self.task.target_name and self.task.pinned_address:
                 # A URL hostname (including a vhost) must use the address that was preflighted for the target.
                 pinned.setdefault(raw, [self.task.pinned_address])
-        guard = ScopeGuard(self.app.scope().policy(self.engagement), self.engagement,
+        guard = ScopeGuard(self.policy or self.app.scope().policy(self.engagement), self.engagement,
                            self._resolver, pinned)
         runner = ToolRunner(guard, {command.tool: launch}, self.cancel_event(),
                             kill_grace=self.app.config.orchestrator.kill_grace_seconds)

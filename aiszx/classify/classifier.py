@@ -1,4 +1,4 @@
-"""Map nmap service observations to Aiszx categories (driven by config/service_map.yaml)."""
+"""Map nmap service observations to Aiszxen categories (driven by config/service_map.yaml)."""
 
 from __future__ import annotations
 

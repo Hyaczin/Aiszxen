@@ -1,8 +1,8 @@
-# Deploying Aiszx on Parrot OS
+# Deploying Aiszxen on Parrot OS
 
-This guide takes a fresh Parrot OS machine (for example a VMware VM) to a validated Aiszx installation. It also covers upgrades, backup and restore, offline use, troubleshooting and removal.
+This guide takes a fresh Parrot OS machine (for example a VMware VM) to a validated Aiszxen installation. It also covers upgrades, backup and restore, offline use, troubleshooting and removal.
 
-Aiszx never installs operating-system packages or security tools by itself, and never needs `sudo` for its own installation. The single privileged step is optional: granting nmap raw-socket capabilities. It is explained and confirmed before it runs.
+Aiszxen never installs operating-system packages or security tools by itself, and never needs `sudo` for its own installation. The single privileged step is optional: granting nmap raw-socket capabilities. It is explained and confirmed before it runs.
 
 ## 1. Requirements
 
@@ -22,10 +22,10 @@ Work through the steps in order. Each one says what you should see; if you see s
 
 | # | Step | Expected | If not |
 |---|------|----------|--------|
-| 1 | `git clone https://github.com/Hyaczin/Aiszx.git ~/Aiszx && cd ~/Aiszx` | repository cloned | check network / proxy |
+| 1 | `git clone https://github.com/Hyaczin/Aiszxen.git ~/Aiszxen && cd ~/Aiszxen` | repository cloned | check network / proxy |
 | 2 | `pyenv versions` (optional) | a 3.11+ interpreter is listed | `pyenv install 3.11` (see your Python guide); or use Parrot's `python3` |
 | 3 | `bash install.sh --dry-run` | a list of `would run:` lines ending in `dry run complete`; nothing changes | follow the printed message (e.g. `sudo apt install python3-venv`) |
-| 4 | `bash install.sh --dev` | `.venv` created, PyYAML, Jinja2 and pytest installed, `Aiszx 1.2.2 initialised`, then a `doctor` summary | read the `[FAIL]` lines; each has a fix |
+| 4 | `bash install.sh --dev` | `.venv` created, PyYAML, Jinja2 and pytest installed, `Aiszxen 1.2.2 initialised`, then a `doctor` summary | read the `[FAIL]` lines; each has a fix |
 | 5 | `.venv/bin/python -m pytest -q` | all tests pass (about 345) | report the failing test output |
 | 6 | `python3 pentest.py doctor` | no `[FAIL]` lines. `[WARN]` for optional items is fine. | apply the `->` suggestion under each problem |
 | 7 | `python3 pentest.py tools missing` | the list of optional tools you might install, each with a recommended method (Milestone 10 adds `ffuf` and `impacket-rpcdump`: `sudo apt install ffuf impacket-scripts`) | install what you need. `tools install --interactive` asks before every step. |
@@ -51,7 +51,7 @@ Only test systems you are explicitly authorised to test. Scope is enforced at th
 ## 4. Upgrading
 
 ```bash
-cd ~/Aiszx
+cd ~/Aiszxen
 python3 pentest.py backup                 # recommended before upgrades
 git pull
 bash install.sh                           # reuses .venv, installs new requirements, then runs `init`
@@ -92,7 +92,7 @@ Separately, `init` keeps automatic `aiszx.db.bak-v<N>-<time>` copies before ever
 
 ## 6. Offline use
 
-After installation, Aiszx needs no internet access. Network traffic comes only from the modules you run against your targets. searchsploit uses its local Exploit-DB copy.
+After installation, Aiszxen needs no internet access. Network traffic comes only from the modules you run against your targets. searchsploit uses its local Exploit-DB copy.
 
 For a fully offline install:
 1. Install the APT packages `python3-yaml` and `python3-jinja2`.
@@ -102,11 +102,11 @@ For a fully offline install:
 
 | Symptom / doctor message | Meaning | Fix |
 |--------------------------|---------|-----|
-| `Aiszx is not initialised` | no database yet | `python3 pentest.py init` |
+| `Aiszxen is not initialised` | no database yet | `python3 pentest.py init` |
 | `schema vN, code expects vM` | code updated, database not migrated | `python3 pentest.py init` |
 | `jinja2 is missing` | requirements changed since install | `bash install.sh` |
 | `not running inside the project .venv` | `.venv` missing or broken | `bash install.sh` (or `--recreate`) |
-| `run … was interrupted (process gone)` | Aiszx was killed (crash, Ctrl+C twice, VM reset) | `python3 pentest.py resume TARGET`: completed units are verified and reused, the interrupted ones continue (nmap with `--resume`) |
+| `run … was interrupted (process gone)` | Aiszxen was killed (crash, Ctrl+C twice, VM reset) | `python3 pentest.py resume TARGET`: completed units are verified and reused, the interrupted ones continue (nmap with `--resume`) |
 | `refusing to start a run` (free space) | data disk nearly full | `workspace stats` to see large runs; free space, or adjust `orchestrator.min_free_mb` |
 | `nmap will run unprivileged` | no raw-socket capabilities | `tools nmap-caps --apply` (optional) |
 | `data directory is on a vmhgfs filesystem` | data on a VMware shared folder | set `paths.data_dir` in `~/.config/aiszx/framework.yaml` to a local directory |
@@ -120,7 +120,7 @@ Logs: `~/.local/share/aiszx/logs/aiszx.log` (central, JSON lines), `<target>/log
 
 ```bash
 python3 pentest.py backup --out ~/aiszx-final-backup     # if you want to keep the results
-rm -rf ~/Aiszx                                           # code and .venv
+rm -rf ~/Aiszxen                                           # code and .venv
 rm -rf ~/.local/share/aiszx ~/.config/aiszx              # data and your configuration
 # optional: remove nmap capabilities granted earlier
 sudo setcap -r "$(readlink -f "$(command -v nmap)")"

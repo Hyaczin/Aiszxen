@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Aiszx installer for Parrot OS.
+# Aiszxen installer for Parrot OS.
 #
 # Isolation rules:
 #   * System Python is never modified: no sudo, no pip outside the project venv.
@@ -32,7 +32,7 @@ for arg in "$@"; do
 done
 
 if [ "$(id -u)" -eq 0 ]; then
-  echo "Do not run install.sh as root. Aiszx installs into a per-project virtual environment." >&2
+  echo "Do not run install.sh as root. Aiszxen installs into a per-project virtual environment." >&2
   exit 1
 fi
 
@@ -113,7 +113,7 @@ if [ "$DEV" -eq 1 ]; then
   run "$VPY" -m pip install --disable-pip-version-check -r requirements-dev.txt
 fi
 
-echo "[*] initialising Aiszx (creates the data directory; migrates the database with a backup first)"
+echo "[*] initialising Aiszxen (creates the data directory; migrates the database with a backup first)"
 run "$VPY" pentest.py init
 
 if [ "$DRY" -eq 1 ]; then

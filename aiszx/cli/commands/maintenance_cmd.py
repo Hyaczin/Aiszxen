@@ -67,7 +67,7 @@ def cmd_backup(ctx: AppContext, args: argparse.Namespace) -> int:
             print(f"  archive hash      : {report.get('archive_hash')}")
             print(f"  database integrity: {report.get('database_integrity', '-')}")
             if man:
-                print(f"  created {man.get('created_at')} by Aiszx {man.get('framework_version')}, schema "
+                print(f"  created {man.get('created_at')} by Aiszxen {man.get('framework_version')}, schema "
                       f"v{man.get('schema_version')}, counts {man.get('counts')}")
             for p in report["problems"]:
                 print(f"  problem: {p}")

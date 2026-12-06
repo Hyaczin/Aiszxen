@@ -1,4 +1,4 @@
-"""UTC time helpers. Every timestamp Aiszx stores is UTC ISO-8601 with a trailing ``Z``."""
+"""UTC time helpers. Every timestamp Aiszxen stores is UTC ISO-8601 with a trailing ``Z``."""
 
 from __future__ import annotations
 

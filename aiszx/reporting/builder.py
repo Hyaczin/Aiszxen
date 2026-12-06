@@ -478,7 +478,7 @@ class ReportBuilder:
                     steps.append({"priority": f["priority"], "finding": f["id"], "severity": f["severity"],
                                   "classification": f["classification"], "step": step, "why": f["title"]})
         return {"steps": steps,
-                "note": "Manual follow-up only, within the authorised scope and rules of engagement. Aiszx does not "
+                "note": "Manual follow-up only, within the authorised scope and rules of engagement. Aiszxen does not "
                         "perform these actions automatically."}
 
     # -- 15 --------------------------------------------------------------------

@@ -130,12 +130,12 @@ class Doctor:
             return
         writable = os.access(d, os.W_OK)
         self.add("data", OK if writable else FAIL, f"data directory {d}" + ("" if writable else " is not writable"),
-                 None if writable else "check ownership; never run Aiszx with sudo")
+                 None if writable else "check ownership; never run Aiszxen with sudo")
         if os.name == "posix":
             st = d.stat()
             if st.st_uid != os.getuid():
                 self.add("data", WARN, f"{d} is owned by uid {st.st_uid}, not you (uid {os.getuid()})",
-                         "was Aiszx run with sudo? `sudo chown -R $USER: <data dir>`")
+                         "was Aiszxen run with sudo? `sudo chown -R $USER: <data dir>`")
             if st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
                 self.add("data", WARN, f"{d} is group/world-writable ({stat.S_IMODE(st.st_mode):04o})", f"chmod 0750 {d}")
             fstype = _mount_fstype(d)
@@ -282,4 +282,4 @@ def summary(checks: list[Check]) -> dict[str, int]:
 
 
 def version_line() -> str:
-    return f"Aiszx {__version__} on Python {sys.version.split()[0]}"
+    return f"Aiszxen {__version__} on Python {sys.version.split()[0]}"

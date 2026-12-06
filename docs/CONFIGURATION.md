@@ -49,3 +49,21 @@ Key settings:
 | `scope.strict_hostname_resolution` | `true` | a hostname is in scope only if **every** resolved address is covered by an IP/CIDR include rule |
 | `workspace.*` | see file | directory layout and permissions (`evidence/protected` is `0700`) |
 | `logging.*` | INFO to file, WARNING to console | `-v`, `-vv` and `-q` adjust the console |
+
+## Offensive
+
+The goal-driven offensive subsystem is configured under the `offensive:` key in [config/framework.yaml](../config/framework.yaml). Key switches:
+
+| Key | Default | Meaning |
+|-----|---------|---------|
+| `offensive.enabled` | `true` | master switch |
+| `offensive.require_authorisation_ref` | `true` | refuse to start a task unless the engagement has an authorisation reference |
+| `offensive.allow_exploitation` | `false` | allow `msfconsole run` (always intrusive and approval-gated) |
+| `offensive.allow_post_exploitation` | `false` | allow command execution with validated credentials |
+| `offensive.approvals.assisted` | `all` | approval policy for `--mode assisted` |
+| `offensive.approvals.semi_auto_risks` | `intrusive, destructive` | risks that still need approval in semi-auto |
+| `offensive.approvals.auto_risks` | *(empty)* | risks that need approval in auto (intrusive/destructive always do) |
+| `offensive.budget.*` | see file | max intents, per-type, durations, workers, attempts |
+| `offensive.allowed_intent_types` / `blocked_intent_types` | see file | which intent types may run (`persistence` is blocked) |
+| `offensive.exploit_modules` | CVE→module map | which Metasploit modules the planner may propose |
+

@@ -17,7 +17,7 @@ from aiszx.tools.registry import ToolRegistry
 
 
 def register(sub: argparse._SubParsersAction, common: argparse.ArgumentParser) -> None:
-    p = sub.add_parser("tools", help="detect, check and install the security tools Aiszx uses")
+    p = sub.add_parser("tools", help="detect, check and install the security tools Aiszxen uses")
     p.set_defaults(handler=help_handler(p))
     tsub = p.add_subparsers(dest="tools_action", metavar="ACTION")
 

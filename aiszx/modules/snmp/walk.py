@@ -1,6 +1,6 @@
 """snmp.walk: system information via SNMP *with community strings you were given*.
 
-Community strings are credentials: Aiszx never guesses them. Configure the authorised ones in
+Community strings are credentials: Aiszxen never guesses them. Configure the authorised ones in
 ``modules.snmp.walk.options.communities`` (per engagement in overrides.yaml); without them the
 module is skipped. Community strings are redacted from stored command lines and results.
 """
@@ -57,7 +57,7 @@ class SnmpWalk(Module):
     def unavailable_reason(self, ctx: PlanContext) -> str | None:
         if not ctx.options.get("communities"):
             return ("needs authorised community strings in modules.snmp.walk.options.communities "
-                    "(Aiszx does not guess them)")
+                    "(Aiszxen does not guess them)")
         return None
 
     def plan(self, ctx: PlanContext) -> list[WorkUnit]:

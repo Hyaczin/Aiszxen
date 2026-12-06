@@ -1,4 +1,4 @@
-# Aiszx reporting settings (shipped defaults).
+# Aiszxen reporting settings (shipped defaults).
 #
 # Override in ~/.config/aiszx/reporting.yaml, or per engagement in
 # <engagement dir>/overrides.yaml under a top-level `reporting:` key.

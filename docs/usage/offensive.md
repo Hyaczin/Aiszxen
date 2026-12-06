@@ -1,0 +1,61 @@
+# Offensive tasks
+
+`offensive` runs a **bounded, goal-driven offensive task** against one registered, in-scope target. It is the exception to Aiszxen's "enumerate, never exploit" default: it can run scanners, validation checks and — only with your explicit approval — exploitation checks. It is deliberately small, auditable and approval-gated, and it never runs destructive actions.
+
+## How it works
+
+1. You set a **goal** and an **objective**.
+2. The planner reads the task's exploration graph (assets, facts, findings) and proposes a small set of **intents** for the current phase — it never invents targets or credentials.
+3. Every intent passes the **validator**, which re-checks the target against the engagement scope and the risk/approval policy before it is stored.
+4. Intents run through the same `ScopeGuard`/`ToolRunner` boundary as the rest of Aiszxen; intrusive actions always require your approval.
+5. Results become assets, facts and evidence in the task's graph.
+
+## Safety model
+
+| Risk | Meaning | Automatic? |
+|------|---------|------------|
+| `passive` / `active_safe` | reads or benign requests (probe) | yes |
+| `active_noisy` | scanners, crafted inputs (content discovery, nuclei, sqlmap) | depends on mode |
+| `intrusive` | exploitation / credential use | never — always needs approval |
+| `destructive` | may change data | never — blocked |
+
+The approval policy is set by the task **mode** and `offensive.approvals.*` in configuration:
+
+- `assisted` — every action needs your decision (default).
+- `semi_auto` — auto-approves below the configured risk ceiling (intrusive/destructive still need approval).
+- `auto` — auto-approves below the configured ceiling; intrusive/destructive always need approval.
+
+## Quick start
+
+```bash
+python3 pentest.py -e htb-labs engagement update --auth-ref "HTB labs"
+python3 pentest.py -e htb-labs target add <ip> --scope
+python3 pentest.py -e htb-labs offensive run <ip> --goal "verify the web login" --objective web --mode assisted
+```
+
+In `assisted` mode (the default) nothing runs without your say-so. In a non-interactive terminal the intents wait for approval:
+
+```bash
+python3 pentest.py -e htb-labs offensive status OT-<id>
+python3 pentest.py -e htb-labs offensive approve OT-<id> I-<id>
+python3 pentest.py -e htb-labs offensive continue OT-<id>
+```
+
+## Commands
+
+| Command | Purpose |
+|---------|---------|
+| `offensive run TARGET --goal "…" [--objective …] [--mode …]` | create a task and run it |
+| `offensive continue TASK` | continue a task (after approving intents, or to resume) |
+| `offensive status TASK [--json]` | show a task, its intents and assets |
+| `offensive approve TASK INTENT` / `offensive deny TASK INTENT` | decide a pending intent |
+| `offensive stop TASK` | request a stop at the next safe point |
+| `offensive list [--json]` | list tasks |
+
+**Objectives** (`--objective`): `web`, `full`, `credentials`, `ad`, `custom`. The objective narrows what the planner proposes; `web` is the default and covers probing, content discovery, vulnerability scanning, SQL-injection checks and exploitation checks.
+
+**Phases**: `recon` → `enum` → `attack` → `validation` → `post` → `reporting`. Each phase plans only from what earlier phases discovered.
+
+## Configuration
+
+The behaviour is governed by the `offensive:` block in `config/framework.yaml` — budget, timeouts, approval policy, allowed/blocked intent types, the `allow_exploitation` / `allow_post_exploitation` switches, and the `exploit_modules` CVE→Metasploit mapping. See [Configuration](../CONFIGURATION.md#offensive).

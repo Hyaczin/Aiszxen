@@ -1,4 +1,4 @@
-# Aiszx tool registry (shipped defaults).
+# Aiszxen tool registry (shipped defaults).
 #
 # Override or extend in ~/.config/aiszx/tools.yaml: only the keys you change.
 # Mappings merge, lists replace. For example, to point at a git checkout:

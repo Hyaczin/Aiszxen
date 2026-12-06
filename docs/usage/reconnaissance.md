@@ -27,7 +27,7 @@ Scan parameters come from the profile, never from code:
 | `standard` (default) | all | `-sC` | default | no | top 20 | `-T4 --min-rate 1000` |
 | `comprehensive` | all | `-sC` | `--version-all` | `-O` | top 100 | `-T4 --min-rate 1000` |
 
-Customise profiles in `~/.config/aiszx/profiles.yaml`, or per engagement in `overrides.yaml`. Discovery probes are limited to `-P…` flags. If nmap has its capabilities (`tools nmap-caps --apply`), Aiszx adds `--privileged` automatically. Without them it falls back to connect scans, skips UDP and OS detection, and records why.
+Customise profiles in `~/.config/aiszx/profiles.yaml`, or per engagement in `overrides.yaml`. Discovery probes are limited to `-P…` flags. If nmap has its capabilities (`tools nmap-caps --apply`), Aiszxen adds `--privileged` automatically. Without them it falls back to connect scans, skips UDP and OS detection, and records why.
 
 All of Nmap's XML, normal and grepable output is kept as evidence in the attempt's `raw/` folder. The XML is parsed incrementally, so if a scan was cut off, the hosts it had already finished are kept and the scan is flagged as incomplete. Every service is classified (http, https, smb, ldap, kerberos, winrm, mssql and so on) using [config/service_map.yaml](../../config/service_map.yaml), which the enumeration modules will use from Milestone 5. If the last recon of a target was interrupted, partial or failed, `recon` points you to `resume` (use `--force` to start fresh).
 

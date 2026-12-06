@@ -13,8 +13,8 @@ Runtime Python dependencies: **PyYAML** and **Jinja2** (reports), installed into
 ## Installation
 
 ```bash
-git clone https://github.com/Hyaczin/Aiszx.git Aiszx     # or copy the folder into the VM
-cd Aiszx
+git clone https://github.com/Hyaczin/Aiszxen.git Aiszxen     # or copy the folder into the VM
+cd Aiszxen
 bash install.sh --dry-run           # optional: show what would be done
 bash install.sh                     # add --dev to also install pytest
 python3 pentest.py doctor           # health check (install.sh runs it too)

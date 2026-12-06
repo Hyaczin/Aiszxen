@@ -8,11 +8,11 @@
 python3 pentest.py init
 ```
 ```
-Aiszx 0.1.0 initialised
+Aiszxen 0.1.0 initialised
   data directory : /home/user/.local/share/aiszx
   database       : /home/user/.local/share/aiszx/aiszx.db — schema v1 (applied 0001_foundation)
   journal mode   : wal
-  configuration  : /home/user/Aiszx/config/framework.yaml
+  configuration  : /home/user/Aiszxen/config/framework.yaml
   user overrides : /home/user/.config/aiszx/framework.yaml (not present)
   engagement     : default (created)
   workspaces     : 0 target(s) checked, 0 director(y/ies) repaired
@@ -20,7 +20,7 @@ Aiszx 0.1.0 initialised
 Next: define scope, e.g. `python3 pentest.py scope add 10.10.10.0/24`, then `target add <ip>`.
 ```
 
-`init` is idempotent. Re-run it after upgrading Aiszx: it migrates the database (backing it up first) and recreates any missing workspace directories.
+`init` is idempotent. Re-run it after upgrading Aiszxen: it migrates the database (backing it up first) and recreates any missing workspace directories.
 
 ## Engagements
 

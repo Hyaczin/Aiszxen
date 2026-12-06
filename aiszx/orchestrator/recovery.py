@@ -61,7 +61,7 @@ def reconcile(db: Database, owner: Owner, stale_after: int) -> list[str]:
         with db.transaction():
             n = db.execute(
                 "UPDATE module_executions SET state = ?, ended_at = ?, error_class = 'interrupted',"
-                " error_message = 'the Aiszx process ended while this unit was running' WHERE execution_id = ? AND state = ?",
+                " error_message = 'the Aiszxen process ended while this unit was running' WHERE execution_id = ? AND state = ?",
                 (INTERRUPTED, now, ex["id"], RUNNING)).rowcount
             db.execute(
                 "UPDATE module_attempts SET status = 'interrupted', ended_at = ? WHERE status = 'running'"

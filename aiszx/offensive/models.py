@@ -226,6 +226,15 @@ class FindingCandidate:
 
 
 @dataclass
+class IntentFact:
+    """A single typed fact produced by an adapter (e.g. ``http.status`` or ``credential.validated``)."""
+
+    key: str
+    value: Any
+    source: str = ""  # intent type that produced the fact
+
+
+@dataclass
 class ExecutionResult:
     ok: bool
     summary: str

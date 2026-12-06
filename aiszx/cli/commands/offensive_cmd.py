@@ -1,0 +1,172 @@
+"""``offensive run|continue|status|approve|deny|stop|list``: goal-driven offensive tasks."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from aiszx.app import AppContext
+from aiszx.cli.commands import engagement_slug, help_handler
+from aiszx.cli.output import confirm, emit_json, table
+from aiszx.core.errors import NotFoundError
+from aiszx.offensive.runner import OffensiveRunner
+from aiszx.offensive.store import OffensiveStore
+
+
+def register(sub: argparse._SubParsersAction, common: argparse.ArgumentParser) -> None:
+    p = sub.add_parser(
+        "offensive", parents=[common],
+        help="goal-driven offensive tasks (bounded, approval-gated, evidence-first)",
+        description="Runs a goal-driven offensive task: the planner proposes bounded intents, every one is "
+                    "validated against scope and the risk/approval policy, and intrusive actions always need an "
+                    "explicit human decision. Nothing destructive runs automatically.",
+    )
+    p.set_defaults(handler=help_handler(p))
+    osub = p.add_subparsers(dest="offensive_action", metavar="ACTION")
+
+    r = osub.add_parser("run", parents=[common], help="create and run an offensive task against a target")
+    r.add_argument("target")
+    r.add_argument("--goal", required=True, help="what this task must establish (free text)")
+    r.add_argument("--objective", choices=("web", "full", "credentials", "ad", "custom"), default="web",
+                   help="narrow the planner's objective (default: web)")
+    r.add_argument("--mode", choices=("assisted", "semi_auto", "auto"), default="assisted",
+                   help="approval policy (default: assisted — every action needs your decision)")
+    r.set_defaults(handler=cmd_run)
+
+    c = osub.add_parser("continue", parents=[common], help="continue a task (e.g. after approving intents)")
+    c.add_argument("task", help="task id or run id")
+    c.set_defaults(handler=cmd_continue)
+
+    s = osub.add_parser("status", parents=[common], help="show a task, its intents and assets")
+    s.add_argument("task", help="task id or run id")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(handler=cmd_status)
+
+    a = osub.add_parser("approve", parents=[common], help="approve a pending intent")
+    a.add_argument("task")
+    a.add_argument("intent")
+    a.add_argument("--note")
+    a.set_defaults(handler=lambda ctx, args: _decide(ctx, args, "approved"))
+
+    d = osub.add_parser("deny", parents=[common], help="deny a pending intent")
+    d.add_argument("task")
+    d.add_argument("intent")
+    d.add_argument("--note")
+    d.set_defaults(handler=lambda ctx, args: _decide(ctx, args, "denied"))
+
+    st = osub.add_parser("stop", parents=[common], help="request a task stop at the next safe point")
+    st.add_argument("task")
+    st.add_argument("--reason")
+    st.set_defaults(handler=cmd_stop)
+
+    ls = osub.add_parser("list", parents=[common], help="list offensive tasks")
+    ls.add_argument("--json", action="store_true")
+    ls.set_defaults(handler=cmd_list)
+
+
+def _approver():
+    def approve(intent) -> bool:
+        print(f"\nApproval required: {intent.type} on {intent.target} (risk: {intent.risk})")
+        print(f"  rationale: {intent.rationale}")
+        return confirm("Approve now?", assume_yes=False)
+
+    return approve if sys.stdin.isatty() else None
+
+
+def cmd_run(ctx: AppContext, args: argparse.Namespace) -> int:
+    runner = OffensiveRunner(ctx, approve=_approver(), progress=print)
+    task = runner.create_task(engagement_slug(ctx, args), args.target, goal=args.goal,
+                              objective=args.objective, mode=args.mode)
+    print(f"Offensive task {task.id} for {task.target_name} "
+          f"(objective {task.objective}, mode {task.mode}, phase {task.phase})")
+    return _finish(runner.run(task.id), ctx)
+
+
+def cmd_continue(ctx: AppContext, args: argparse.Namespace) -> int:
+    runner = OffensiveRunner(ctx, approve=_approver(), progress=print)
+    return _finish(runner.run(args.task), ctx)
+
+
+def cmd_status(ctx: AppContext, args: argparse.Namespace) -> int:
+    store = OffensiveStore(ctx.db, ctx.config.data_dir)
+    task = _require_task(store, args.task)
+    if args.json:
+        emit_json(_task_dict(task, store))
+    else:
+        _print_status(task, store)
+    return 0
+
+
+def cmd_stop(ctx: AppContext, args: argparse.Namespace) -> int:
+    store = OffensiveStore(ctx.db, ctx.config.data_dir)
+    task = _require_task(store, args.task)
+    store.request_stop(task.id, args.reason or "stopped by operator")
+    print(f"stop requested for task {task.id}")
+    return 0
+
+
+def cmd_list(ctx: AppContext, args: argparse.Namespace) -> int:
+    store = OffensiveStore(ctx.db, ctx.config.data_dir)
+    tasks = store.list_tasks()
+    if args.json:
+        emit_json([_task_dict(t, store) for t in tasks])
+        return 0
+    if not tasks:
+        print("no offensive tasks yet; create one with `offensive run`")
+        return 0
+    rows = [(t.id, t.target_name, t.objective, t.mode, t.phase, t.status, t.created_at) for t in tasks]
+    print(table(rows, ("TASK", "TARGET", "OBJECTIVE", "MODE", "PHASE", "STATUS", "CREATED")))
+    return 0
+
+
+def _decide(ctx: AppContext, args: argparse.Namespace, decision: str) -> int:
+    store = OffensiveStore(ctx.db, ctx.config.data_dir)
+    task = _require_task(store, args.task)
+    intent = store.decide(task.id, args.intent, decision, ctx.actor, note=args.note)
+    print(f"{decision} intent {intent.id} ({intent.type} {intent.target})")
+    return 0
+
+
+def _require_task(store: OffensiveStore, ref: str):
+    task = store.find_task(ref)
+    if task is None:
+        raise NotFoundError(f"no offensive task {ref!r}; see `offensive list`")
+    return task
+
+
+def _finish(task, ctx: AppContext) -> int:
+    store = OffensiveStore(ctx.db, ctx.config.data_dir)
+    _print_status(task, store)
+    if task.status == "waiting_approval":
+        print(f"Approve pending intents with: python3 pentest.py offensive approve {task.id} INTENT")
+        print(f"Then continue with:          python3 pentest.py offensive continue {task.id}")
+    return 0 if task.status in ("completed", "waiting_approval", "stopped") else 1
+
+
+def _print_status(task, store: OffensiveStore) -> None:
+    stats = store.refresh_stats(task.id)
+    total = sum(stats["intents"].values())
+    print(f"task {task.id}: {task.status} (phase {task.phase})")
+    print(f"  target    : {task.target_name}")
+    print(f"  goal      : {task.goal}")
+    print(f"  objective : {task.objective}   mode: {task.mode}")
+    print(f"  intents   : {total} total, {stats['assets']} assets, "
+          f"{stats['pending_approvals']} awaiting approval, {stats['findings']} finding(s)")
+    intents = store.intents(task.id)
+    if intents:
+        rows = [(i.id, i.type, i.target, i.state, i.risk) for i in intents]
+        print(table(rows, ("INTENT", "TYPE", "TARGET", "STATE", "RISK"), indent="  "))
+
+
+def _task_dict(task, store: OffensiveStore) -> dict:
+    intents = store.intents(task.id)
+    return {
+        "id": task.id, "target": task.target_name, "goal": task.goal, "objective": task.objective,
+        "mode": task.mode, "phase": task.phase, "status": task.status, "run_id": task.run_id,
+        "pinned_address": task.pinned_address, "stats": task.stats,
+        "intents": [{
+            "id": i.id, "type": i.type, "target": i.target, "risk": i.risk, "phase": i.phase,
+            "state": i.state, "confidence": i.confidence, "rationale": i.rationale,
+        } for i in intents],
+    }
+

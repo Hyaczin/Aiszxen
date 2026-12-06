@@ -24,6 +24,7 @@ from aiszx.offensive.models import (
     APPROVED,
     Asset,
     AssetCandidate,
+    CANCELLED,
     CONCLUDED_INTENT_STATES,
     INTENT_COMPLETED,
     INTENT_FAILED,
@@ -37,6 +38,7 @@ from aiszx.offensive.models import (
     new_asset_id,
     new_evidence_id,
     new_intent_id,
+    new_task_id,
 )
 
 LEASE_SECONDS = 300
@@ -102,9 +104,7 @@ class OffensiveStore:
                     pinned_address: str | None, budget: dict[str, Any], owner_pid: int | None,
                     owner_host: str | None) -> Task:
         now = iso()
-        task_id = new_intent_id().replace("I-", "OT-", 1)
-        # OT- + 8 hex is plenty and keeps reports readable.
-        task_id = "OT-" + task_id.split("-", 1)[1][:8]
+        task_id = new_task_id()
         with self.db.transaction():
             self.db.execute(
                 "INSERT INTO offensive_tasks (id, engagement_id, target_id, target_name, goal, objective, mode,"
@@ -205,6 +205,27 @@ class OffensiveStore:
         rows = self.db.query("SELECT * FROM offensive_events WHERE task_id = ? ORDER BY id DESC LIMIT ?",
                              (task_id, limit))
         return [dict(r) | {"context": _loads(r["context_json"], {})} for r in reversed(rows)]
+
+    def record_attempt(self, intent_id: str, *, status: str, summary: str, exit_code: int | None,
+                       duration_s: float, command: list[str], stdout_path: str | None,
+                       stderr_path: str | None, error: str | None) -> None:
+        """Persist one execution attempt of an intent as an auditable event."""
+        row = self.db.query_one("SELECT task_id FROM offensive_intents WHERE id = ?", (intent_id,))
+        if row is None:
+            return
+        self.event(row["task_id"], "intent.attempt", summary or status,
+                   level="warning" if status != "ok" else "info", intent_id=intent_id,
+                   context={"status": status, "exit_code": exit_code, "duration_s": duration_s,
+                            "command": command, "stdout": stdout_path, "stderr": stderr_path,
+                            "error": error})
+
+    def record_preconditions(self, intent_id: str, preconditions: dict[str, Any]) -> None:
+        """Persist the exact preconditions under which an intent ran, for later explanation."""
+        row = self.db.query_one("SELECT task_id FROM offensive_intents WHERE id = ?", (intent_id,))
+        if row is None:
+            return
+        self.event(row["task_id"], "intent.preconditions", None, intent_id=intent_id,
+                   context=preconditions)
 
     # -- assets --------------------------------------------------------------
     def add_asset(self, task_id: str, candidate: AssetCandidate, *, source_intent_id: str | None = None) -> Asset:
@@ -321,6 +342,12 @@ class OffensiveStore:
         return int(self.db.query_one(
             "SELECT COUNT(*) AS n FROM offensive_intents WHERE task_id = ? AND type = ?",
             (task_id, intent_type))["n"])
+
+    def cost(self, task_id: str) -> dict[str, int]:
+        """Return the task's action-budget usage: total intents plus a per-type breakdown."""
+        by_type = {r["type"]: r["n"] for r in self.db.query(
+            "SELECT type, COUNT(*) AS n FROM offensive_intents WHERE task_id = ? GROUP BY type", (task_id,))}
+        return {"intents": sum(by_type.values()), **by_type}
 
     def claim(self, task_id: str, phase: str, owner: str, limit: int) -> list[Intent]:
         """Atomically move up to ``limit`` approved intents to running and lease them."""

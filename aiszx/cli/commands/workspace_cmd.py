@@ -20,7 +20,7 @@ def register(sub: argparse._SubParsersAction, common: argparse.ArgumentParser) -
     v.set_defaults(handler=cmd_verify)
 
     s = wsub.add_parser("stats", parents=[common], help="disk usage per engagement, target and run (read-only)",
-                        description="Shows where disk space goes. Nothing is deleted: Aiszx never removes evidence "
+                        description="Shows where disk space goes. Nothing is deleted: Aiszxen never removes evidence "
                                     "automatically. Remove old runs yourself only after a `backup` if you need space.")
     s.add_argument("--all", action="store_true", help="all engagements (default: the selected engagement)")
     s.add_argument("--top", type=int, default=10, help="number of largest runs to list (default 10)")

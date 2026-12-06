@@ -13,3 +13,4 @@
 | 9 | Hardening and deployment | **done** |
 | 10 | Coverage expansion: host-name hints and accepted vhosts, vhost discovery, AD without credentials, MSRPC, more services ([ARCHITECTURE §20–21](ARCHITECTURE.md#21-milestone-10-implementation-notes)) | **done** |
 | 11 | Coverage ledger and engagement report: derived coverage outcomes with analyst verdicts, Coverage section in target reports, engagement-wide report, unit durations in history ([ARCHITECTURE §22–23](ARCHITECTURE.md#23-milestone-11-implementation-notes)) | **done** |
+| 12 | Offensive subsystem: goal-driven planner, intent validator, tool adapters, runner and `offensive` CLI ([ARCHITECTURE §24](ARCHITECTURE.md#24-offensive-subsystem)) | **done** |

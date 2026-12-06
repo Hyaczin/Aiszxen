@@ -48,7 +48,7 @@ Profiles: `conservative` (up to `active_safe`), `standard` (default, up to `acti
 python3 pentest.py workspace verify [TARGET] [--repair]
 python3 pentest.py workspace stats [--all] [--top 10]      # disk usage per target and largest runs
 ```
-`--repair` recreates missing directories and tightens protected-directory permissions. It never modifies or deletes files. Aiszx never deletes evidence automatically. Runs refuse to start when the data disk has less than `orchestrator.min_free_mb` (default 200 MiB) free.
+`--repair` recreates missing directories and tightens protected-directory permissions. It never modifies or deletes files. Aiszxen never deletes evidence automatically. Runs refuse to start when the data disk has less than `orchestrator.min_free_mb` (default 200 MiB) free.
 
 ## Health check, backups and crash recovery
 
@@ -69,9 +69,9 @@ python3 pentest.py backup --verify ARCHIVE
 
 Each problem comes with the command that fixes it. Restore steps are in [docs/DEPLOYMENT.md](../DEPLOYMENT.md#5-backup-and-restore).
 
-**If Aiszx is killed** (crash, VM reset, kill -9), the next command notices that the owning process is gone. It marks the run's running units `INTERRUPTED` and releases the stale locks. `resume TARGET` then:
+**If Aiszxen is killed** (crash, VM reset, kill -9), the next command notices that the owning process is gone. It marks the run's running units `INTERRUPTED` and releases the stale locks. `resume TARGET` then:
 - verifies completed units by their output hashes and reuses them;
 - continues interrupted nmap scans with `nmap --resume`;
 - writes every new attempt to a new `attempt-NN` directory, so earlier output is never overwritten, even when the crash happened before the attempt was recorded.
 
-A test suite kills a real Aiszx process mid-scan to check this.
+A test suite kills a real Aiszxen process mid-scan to check this.

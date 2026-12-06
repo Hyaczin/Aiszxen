@@ -3,9 +3,9 @@
 *{{ items|length - max_rows }} more row(s) not shown; see report.json.*
 {% endif %}{% endmacro %}
 {% macro files(paths) %}{% for p in paths %}{{ p|link(p|short) }}{% if not loop.last %}, {% endif %}{% endfor %}{% endmacro %}
-# Aiszx report: {{ meta.target }}
+# Aiszxen report: {{ meta.target }}
 
-Engagement **{{ engagement.name }}** ({{ engagement.slug|code }}) · generated {{ meta.generated_at }} by {{ meta.operator }} · Aiszx {{ meta.framework_version }}
+Engagement **{{ engagement.name }}** ({{ engagement.slug|code }}) · generated {{ meta.generated_at }} by {{ meta.operator }} · Aiszxen {{ meta.framework_version }}
 
 > **Confidential.** This report describes the security of {{ meta.target }} and is intended for the authorised engagement only.
 > Credentials, tokens, keys and hashes are redacted ({{ meta.redactions }} redaction(s)); the referenced evidence files are not.

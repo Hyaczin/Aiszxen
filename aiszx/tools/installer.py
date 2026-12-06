@@ -6,7 +6,7 @@ Policy
       (apt asks its own confirmation as well).
     * pipx: user-level, isolated venv; optional ``--python`` from pyenv.
     * Go: ``go install <module>`` into ~/go/bin.
-    * git: ``git clone --depth 1`` only. Aiszx never runs a project's install scripts;
+    * git: ``git clone --depth 1`` only. Aiszxen never runs a project's install scripts;
       the follow-up setup is listed as a manual step for you to review.
     * Never ``sudo pip``; prerequisites (pipx, go, git) are recommended, not installed implicitly.
     * Nothing runs without an explicit confirmation per tool.
@@ -153,7 +153,7 @@ class Installer:
             "git", True, [["git", "clone", "--depth", "1", spec.git or "", str(dest)]],
             reason="source checkout",
             manual=[f"review {dest}/README* and install its dependencies in a dedicated venv "
-                    f"(e.g. python3 -m venv {dest}/.venv); Aiszx does not run project install scripts"],
+                    f"(e.g. python3 -m venv {dest}/.venv); Aiszxen does not run project install scripts"],
         )
 
     def _upgrade_option(self, spec: ToolSpec, st: ToolStatus) -> InstallOption:

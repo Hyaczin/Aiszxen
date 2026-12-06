@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # htb-start: HackTheBox VPN through NetworkManager, with $LHOST in your shells, on Parrot OS.
 #
-# Optional helper shipped with Aiszx. It is not part of the Aiszx core: it needs NetworkManager
+# Optional helper shipped with Aiszxen. It is not part of the Aiszxen core: it needs NetworkManager
 # with the OpenVPN plugin.
 #
 # Your settings live outside the repository, in ~/.config/aiszx/htb-start.conf
@@ -69,7 +69,7 @@ MODE    $(printf '%s | ' $(modes))a .ovpn file name in the VPN folder
         omitted: the profile you used last
 
 Quick start:
-  bash contrib/htb-start/htb-start setup   once, from the Aiszx checkout
+  bash contrib/htb-start/htb-start setup   once, from the Aiszxen checkout
   (save your HTB .ovpn files in $HTB_VPN_DIR)
   htb-start labs                           connect; prints LHOST
   htb-start status                         what is imported and connected

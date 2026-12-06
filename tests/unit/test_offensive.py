@@ -1,0 +1,228 @@
+"""Offensive subsystem: intent types, safety validator, goal-driven planner and store.
+
+These cover the safety-critical pieces that had no tests before: the validator must reject
+out-of-scope / metadata / blocked actions, the planner must only propose bounded intents, and
+the store must persist the task -> intent -> asset lifecycle (including the budget and
+attempt/precondition recording used by the tool adapters).
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from aiszx.app import AppContext
+from aiszx.core.config import OffensiveBudget, OffensiveConfig, OffensiveLlmConfig
+from aiszx.core.errors import AiszxError
+from aiszx.offensive.models import (
+    AssetCandidate,
+    INTENT_TYPES,
+    IntentCandidate,
+    Task,
+    new_task_id,
+)
+from aiszx.offensive.planner import Planner
+from aiszx.offensive.runner import OffensiveRunner
+from aiszx.offensive.store import OffensiveStore
+from aiszx.offensive.validator import IntentRejected, IntentValidator
+
+
+def _config(**overrides) -> OffensiveConfig:
+    base = dict(
+        enabled=True,
+        require_authorisation_ref=True,
+        allow_exploitation=False,
+        allow_post_exploitation=False,
+        allow_persistence=False,
+        allow_destructive=False,
+        allowed_intent_types=tuple(INTENT_TYPES),
+        blocked_intent_types=("persistence",),
+        approval_assisted="all",
+        approval_semi_auto_risks=("intrusive", "destructive"),
+        approval_auto_risks=(),
+        budget=OffensiveBudget(60, 8, 3600, 900, 2, 2),
+        timeouts={},
+        max_output_bytes=5242880,
+        wordlist=None,
+        nuclei_templates=None,
+        nuclei_severities=("critical", "high", "medium", "low", "info"),
+        exploit_modules={},
+        llm=OffensiveLlmConfig(False, "", "https://api.openai.com/v1", 30, 3),
+    )
+    base.update(overrides)
+    return OffensiveConfig(**base)
+
+
+def _validator(config: OffensiveConfig | None = None) -> IntentValidator:
+    return IntentValidator(config or _config(), is_in_scope=lambda host: host in ("10.10.10.5", "app.lab.local"))
+
+
+# -- validator ---------------------------------------------------------------
+
+def test_validator_accepts_in_scope_http_probe():
+    v = _validator()
+    candidate = IntentCandidate(type="http_probe", target="http://app.lab.local/", payload={}, rationale="baseline")
+    out = v.validate(candidate, mode="assisted")
+    assert out.risk == "active_safe"
+    assert out.approval_required is True  # assisted mode defaults to approving everything
+
+
+def test_validator_rejects_cloud_metadata_host():
+    v = _validator()
+    candidate = IntentCandidate(type="http_probe", target="http://169.254.169.254/", payload={}, rationale="x")
+    with pytest.raises(IntentRejected, match="metadata"):
+        v.validate(candidate, mode="auto")
+
+
+def test_validator_rejects_out_of_scope_target():
+    v = _validator()
+    candidate = IntentCandidate(type="http_probe", target="http://10.99.99.99/", payload={}, rationale="x")
+    with pytest.raises(IntentRejected, match="scope"):
+        v.validate(candidate, mode="auto")
+
+
+def test_validator_blocks_persistence():
+    v = _validator()
+    candidate = IntentCandidate(type="persistence", target="10.10.10.5", payload={}, rationale="x")
+    with pytest.raises(IntentRejected, match="persistence"):
+        v.validate(candidate, mode="auto")
+
+
+def test_validator_rejects_url_with_credentials():
+    v = _validator()
+    candidate = IntentCandidate(type="http_probe", target="http://user:pass@app.lab.local/", payload={}, rationale="x")
+    with pytest.raises(IntentRejected, match="credentials"):
+        v.validate(candidate, mode="auto")
+
+
+# -- planner -----------------------------------------------------------------
+
+def _task(**overrides) -> Task:
+    fields = dict(
+        id=new_task_id(), engagement_id="e", target_id="t", target_name="10.10.10.5",
+        goal="g", objective="web", mode="assisted", phase="recon", status="created",
+        created_at="2024-01-01T00:00:00Z", updated_at="2024-01-01T00:00:00Z",
+        started_at=None, ended_at=None, run_id="run-1", run_dir="runs/run-1",
+        owner_pid=None, owner_host=None, pinned_address=None, budget={}, stats={},
+        stop_requested=False, stop_reason=None, error=None,
+    )
+    fields.update(overrides)
+    return Task(**fields)
+
+
+class _FakeStore:
+    def __init__(self, assets: list) -> None:
+        self._assets = assets
+
+    def assets(self, task_id: str) -> list:
+        return self._assets
+
+
+def test_planner_recon_proposes_web_roots():
+    plan = Planner(_config()).plan(_task(phase="recon", objective="web"), _FakeStore([]))
+    assert [c.type for c in plan.candidates] == ["http_probe", "http_probe"]
+    assert {c.target for c in plan.candidates} == {"http://10.10.10.5/", "https://10.10.10.5/"}
+
+
+# -- store -------------------------------------------------------------------
+
+def test_store_task_intent_asset_lifecycle(services, config, db):
+    services["scope"].add(services["default"], "10.10.10.0/24")
+    target = services["targets"].add("default", "10.10.10.5").target
+    store = OffensiveStore(db, config.data_dir)
+
+    task = store.create_task(
+        engagement_id=services["default"].id, target_id=target.id, target_name=target.canonical,
+        goal="verify web baseline", objective="web", mode="assisted", phase="recon",
+        run_id="run-1", run_dir="targets/default/10.10.10.5/runs/run-1",
+        pinned_address="10.10.10.5", budget={}, owner_pid=None, owner_host=None,
+    )
+    assert task.id.startswith("OT-")
+
+    candidate = IntentCandidate(type="http_probe", target="http://10.10.10.5/", payload={},
+                                rationale="baseline", confidence="high")
+    intent, created = store.add_intent(task.id, candidate, state="approved")
+    assert created and intent.type == "http_probe"
+
+    assert store.cost(task.id)["intents"] == 1
+    assert store.cost(task.id)["http_probe"] == 1
+
+    store.record_preconditions(intent.id, {"task": task.id, "target": task.target_name})
+    store.record_attempt(intent.id, status="ok", summary="HTTP 200", exit_code=0,
+                         duration_s=0.1, command=["curl", "http://10.10.10.5/"],
+                         stdout_path=None, stderr_path=None, error=None)
+    store.add_asset(task.id, AssetCandidate("endpoint", "http://10.10.10.5/",
+                                             {"url": "http://10.10.10.5/", "status": 200}),
+                    source_intent_id=intent.id)
+    store.finish_intent(task.id, intent.id, state="completed",
+                        result={"summary": "ok", "facts": {"http.status": {"status": 200}}})
+
+    assert store.get_intent(intent.id).state == "completed"
+    assert len(store.assets(task.id)) == 1
+    assert [e["event"] for e in store.events(task.id)].count("intent.attempt") == 1
+
+
+# -- runner ------------------------------------------------------------------
+
+@pytest.fixture
+def app(config, layout, db):
+    ctx = AppContext(config=config, layout=layout, actor="tester")
+    ctx._db = db
+    return ctx
+
+
+def _setup_target(app, db) -> None:
+    eng, _ = app.engagements().ensure("default")
+    app.scope().add(eng, "10.10.10.0/24")
+    app.targets().add("default", "10.10.10.5")
+    db.execute("UPDATE engagements SET authorisation_ref = 'TEST-123' WHERE id = ?", (eng.id,))
+
+
+def test_runner_create_task_requires_authorisation_ref(app, db):
+    eng, _ = app.engagements().ensure("default")
+    app.scope().add(eng, "10.10.10.0/24")
+    app.targets().add("default", "10.10.10.5")
+    runner = OffensiveRunner(app)
+    with pytest.raises(AiszxError, match="authorisation"):
+        runner.create_task("default", "10.10.10.5", goal="g", objective="web", mode="assisted")
+
+
+def test_runner_run_assisted_waits_for_approval(app, config, db):
+    _setup_target(app, db)
+    runner = OffensiveRunner(app)
+    task = runner.create_task("default", "10.10.10.5", goal="map the web app", objective="web", mode="assisted")
+    assert task.id.startswith("OT-") and task.pinned_address == "10.10.10.5"
+    final = runner.run(task.id)
+    assert final.status == "waiting_approval"
+    intents = OffensiveStore(db, config.data_dir).intents(task.id)
+    assert len(intents) == 2 and {i.type for i in intents} == {"http_probe"}
+    assert all(i.state == "pending_approval" for i in intents)
+
+
+def test_runner_run_assisted_deny_all_completes(app, config, db):
+    _setup_target(app, db)
+    runner = OffensiveRunner(app, approve=lambda intent: False)
+    task = runner.create_task("default", "10.10.10.5", goal="g", objective="web", mode="assisted")
+    final = runner.run(task.id)
+    assert final.status == "completed"
+    intents = OffensiveStore(db, config.data_dir).intents(task.id)
+    assert intents and all(i.state == "denied" for i in intents)
+
+
+def test_runner_auto_mode_executes_and_records_assets(app, config, db, monkeypatch):
+    _setup_target(app, db)
+    from aiszx.offensive.tools.base import ToolOutcome
+
+    def fake_execute(intent, ctx):
+        # Simulate a successful web probe without touching any tool or the database.
+        return ToolOutcome(status="ok", summary="HTTP 200", exit_code=0, duration_s=0.01,
+                           assets=[AssetCandidate("endpoint", "http://10.10.10.5/",
+                                                  {"url": "http://10.10.10.5/", "status": 200})])
+
+    monkeypatch.setattr("aiszx.offensive.runner.execute", fake_execute)
+    runner = OffensiveRunner(app)
+    task = runner.create_task("default", "10.10.10.5", goal="map", objective="web", mode="auto")
+    final = runner.run(task.id)
+    assert final.status == "completed"
+    store = OffensiveStore(db, config.data_dir)
+    assert len(store.assets(task.id)) == 1
+    assert all(i.state == "completed" for i in store.intents(task.id))

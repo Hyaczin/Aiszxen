@@ -48,7 +48,7 @@ python3 pentest.py -e lab coverage mark 10.10.10.5 snmp --as not_applicable --no
 python3 pentest.py -e lab coverage mark 10.10.10.5 snmp --as clear
 ```
 
-There is one row per module unit, taken from its latest attempt across runs. Nothing extra is scanned or stored; outcomes are derived from what Aiszx already recorded:
+There is one row per module unit, taken from its latest attempt across runs. Nothing extra is scanned or stored; outcomes are derived from what Aiszxen already recorded:
 
 | Outcome | Meaning |
 |---|---|
@@ -74,7 +74,7 @@ python3 pentest.py -e lab report --all -f html
 
 The engagement report is an overview with links, not one merged document. It has eight sections: engagement information, current scope, a summary, the target inventory (scope decision, last scan and assessment, freshness warnings), open findings across targets ordered by severity, coverage across targets (worst outcome per target and module family, plus every item needing attention), links to each target's report, and limitations.
 
-Before writing it, Aiszx regenerates the report of every in-scope target whose latest report is missing or older than its data (new module results, a new assessment, changed analyst classifications or coverage verdicts), so the links are never stale. The command output lists which reports were regenerated and why. Targets that are out of scope now are listed with their scope decision but not reported. The overview is stored as an engagement-level run under `engagements/<e>/runs/<run>/reports/engagement.{md,html,json}` and registered as evidence. Redaction works as in target reports.
+Before writing it, Aiszxen regenerates the report of every in-scope target whose latest report is missing or older than its data (new module results, a new assessment, changed analyst classifications or coverage verdicts), so the links are never stale. The command output lists which reports were regenerated and why. Targets that are out of scope now are listed with their scope decision but not reported. The overview is stored as an engagement-level run under `engagements/<e>/runs/<run>/reports/engagement.{md,html,json}` and registered as evidence. Redaction works as in target reports.
 
 ## Comparing runs
 

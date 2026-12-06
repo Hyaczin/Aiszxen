@@ -1,7 +1,7 @@
 """rservices.exposure: records exposed rexec/rlogin/rsh services for manual review (passive).
 
 These services authenticate with cleartext passwords or host-based trust (.rhosts/hosts.equiv).
-Testing them means attempting logins, which Aiszx never does automatically, so this module
+Testing them means attempting logins, which Aiszxen never does automatically, so this module
 only documents the exposure (from reconnaissance data) and what to review manually.
 """
 

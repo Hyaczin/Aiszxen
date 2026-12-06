@@ -1,6 +1,6 @@
 # htb-start
 
-An optional HackTheBox VPN helper for Aiszx on Parrot OS. It is not part of the Aiszx core and Aiszx does not need it.
+An optional HackTheBox VPN helper for Aiszxen on Parrot OS. It is not part of the Aiszxen core and Aiszxen does not need it.
 
 It:
 
@@ -21,7 +21,7 @@ No `sudo` is needed at run time: NetworkManager lets the logged-in desktop user 
 
 ## Install
 
-From your Aiszx checkout, inside the Parrot VM (not on a VMware shared folder):
+From your Aiszxen checkout, inside the Parrot VM (not on a VMware shared folder):
 
 ```bash
 bash contrib/htb-start/htb-start setup            # --no-autostart / --no-bashrc to skip those parts
@@ -55,13 +55,13 @@ htb-start lhost                # print the VPN address (exit 1 if down)
 - **Modes** map file names to profiles. If several files match a mode, you get a menu once and your choice is remembered for that mode until that file is gone.
 - **New or replaced `.ovpn` files** (after an HTB server switch or key reset) are picked up at every `htb-start` run, and within a few seconds while the login autostart (or `htb-start watch`) is running. A replaced file is re-imported and, if it was connected, reconnected. A new file is imported but not connected until you ask for it. A deleted file's profile is removed. Only profiles whose names start with `HTB_NM_PREFIX` (`htb-`) are ever touched.
 - **Login autostart** runs in the background without a window and logs to `~/.local/state/aiszx/htb-start/auto.log`.
-- **Aiszx** is separate: create your engagements and targets with `pentest.py` as usual. htb-start never creates engagements, targets or scope rules. Scope stays a deliberate choice.
+- **Aiszxen** is separate: create your engagements and targets with `pentest.py` as usual. htb-start never creates engagements, targets or scope rules. Scope stays a deliberate choice.
 
 ## Configuration and privacy
 
 All personal settings live in `~/.config/aiszx/htb-start.conf`, outside the repository. State (last profile, per-mode choices, file checksums, the autostart log) lives in `~/.local/state/aiszx/htb-start/`. The repository only ships the template with neutral defaults, so a fork starts from the same template and its own config.
 
-Never commit `.ovpn` files: they contain your HackTheBox VPN keys. Aiszx's `.gitignore` ignores `*.ovpn`, but keep the VPN folder outside the repository anyway. Note that NetworkManager keeps its own copy of the certificates (under `~/.cert/nm-openvpn/`) for imported profiles.
+Never commit `.ovpn` files: they contain your HackTheBox VPN keys. Aiszxen's `.gitignore` ignores `*.ovpn`, but keep the VPN folder outside the repository anyway. Note that NetworkManager keeps its own copy of the certificates (under `~/.cert/nm-openvpn/`) for imported profiles.
 
 Set `HTB_START_CONFIG=/path/to/file` to use a different config file.
 

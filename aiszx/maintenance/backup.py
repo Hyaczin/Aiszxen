@@ -1,4 +1,4 @@
-"""``backup``: a consistent, self-describing archive of the Aiszx data directory.
+"""``backup``: a consistent, self-describing archive of the Aiszxen data directory.
 
 * The database is copied with SQLite's online backup API (consistent even while open), never by
   copying the live file and its WAL.

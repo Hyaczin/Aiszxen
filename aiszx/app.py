@@ -55,7 +55,7 @@ class AppContext:
             return self._db
         path = self.config.db_path
         if not migrate_schema and not path.exists():
-            raise AiszxError(f"Aiszx is not initialised at {self.config.data_dir}; run `python3 pentest.py init` first")
+            raise AiszxError(f"Aiszxen is not initialised at {self.config.data_dir}; run `python3 pentest.py init` first")
         db = Database(path).connect()
         try:
             if migrate_schema:

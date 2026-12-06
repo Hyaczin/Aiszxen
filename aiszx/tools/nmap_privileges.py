@@ -82,7 +82,7 @@ def check(runner: ProcessRunner, host: HostEnv, nmap_real_path: str) -> NmapPriv
     priv = NmapPrivileges(nmap_real_path, MODE_UNPRIVILEGED, sorted(caps), flags, str(getcap))
     if REQUIRED_CAPS <= caps and "e" in flags and "p" in flags:
         priv.mode = MODE_CAPS
-        priv.message = "nmap has raw-socket capabilities; Aiszx will run it with --privileged"
+        priv.message = "nmap has raw-socket capabilities; Aiszxen will run it with --privileged"
     else:
         priv.message = (
             "nmap will run unprivileged: TCP connect scans only (no SYN, UDP or OS detection). "
