@@ -1,0 +1,228 @@
+"""Deterministic goal-driven planning: turn the current graph state into a small set of next intents.
+
+The planner is deliberately boring. It never guesses credentials, never invents targets, and never
+proposes an action whose preconditions are absent from the graph. The optional LLM planner (llm.py)
+may add suggestions, but they pass through exactly the same validator.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from urllib.parse import parse_qsl, urlparse
+
+from aiszx.core.config import OffensiveConfig
+from aiszx.offensive.models import Asset, IntentCandidate, Task
+from aiszx.offensive.store import OffensiveStore
+
+
+@dataclass
+class Plan:
+    candidates: list[IntentCandidate]
+    notes: list[str]
+
+
+class Planner:
+    def __init__(self, config: OffensiveConfig, *, wordlist: str | None = None) -> None:
+        self.config = config
+        self.wordlist = wordlist
+
+    def plan(self, task: Task, store: OffensiveStore) -> Plan:
+        if task.stop_requested:
+            return Plan([], ["stop requested"])
+        assets = store.assets(task.id)
+        by_kind: dict[str, list[Asset]] = {}
+        for asset in assets:
+            by_kind.setdefault(asset.kind, []).append(asset)
+        phase = task.phase
+        notes: list[str] = []
+        if phase == "recon":
+            candidates = self._recon(task, by_kind, notes)
+        elif phase == "enum":
+            candidates = self._enum(task, by_kind, notes)
+        elif phase == "attack":
+            candidates = self._attack(task, by_kind, notes)
+        elif phase == "post":
+            candidates = self._post(task, by_kind, notes)
+        else:
+            candidates = []
+        if task.objective == "web":
+            candidates = [c for c in candidates if c.type in
+                          ("http_probe", "content_discovery", "vuln_scan", "sqli_test", "exploit_check")]
+        return Plan(candidates, notes)
+
+    # -- phases --------------------------------------------------------------
+    def _recon(self, task: Task, assets: dict[str, list[Asset]], notes: list[str]) -> list[IntentCandidate]:
+        urls = self._urls(assets)
+        if not urls:
+            # If recon found a web service but no endpoint rows survived, probe the conventional roots once.
+            schemes = ["http", "https"]
+            host = task.pinned_address or task.target_name
+            if ":" in host and not host.startswith("["):
+                host = f"[{host}]"
+            urls = [f"{scheme}://{host}/" for scheme in schemes]
+            notes.append("no endpoint assets yet; probing conventional web roots")
+        return [
+            IntentCandidate(
+                type="http_probe", target=url, payload={}, confidence="high",
+                rationale=f"Establish the HTTP baseline for {url} before any active testing.",
+                anchors=[f"asset:endpoint:{url}"] if store_asset(assets, "endpoint", url) else [],
+            )
+            for url in urls[:8]
+        ]
+
+    def _enum(self, task: Task, assets: dict[str, list[Asset]], notes: list[str]) -> list[IntentCandidate]:
+        urls = [u for u in self._urls(assets) if self._is_interesting_url(assets, u)]
+        candidates: list[IntentCandidate] = []
+        for url in urls[:3]:
+            candidates.append(IntentCandidate(
+                type="content_discovery", target=url, payload={}, confidence="medium",
+                rationale=f"Enumerate content below {url} using a bounded wordlist.",
+                anchors=[f"asset:endpoint:{url}"],
+            ))
+        for url in urls[:5]:
+            candidates.append(IntentCandidate(
+                type="vuln_scan", target=url, payload={"severities": list(self.config.nuclei_severities)},
+                confidence="medium",
+                rationale=f"Check {url} for known vulnerabilities with nuclei templates for the configured severities.",
+                anchors=[f"asset:endpoint:{url}"],
+            ))
+        for url in self._parameterised_urls(assets)[:3]:
+            candidates.append(IntentCandidate(
+                type="sqli_test", target=url, payload={"technique": "B"}, confidence="low",
+                rationale=f"Test the query parameters of {url} for SQL injection with a bounded request profile.",
+                anchors=[f"asset:endpoint:{url}"],
+            ))
+        if not candidates:
+            notes.append("no eligible web endpoints for enumeration")
+        return candidates
+
+    def _attack(self, task: Task, assets: dict[str, list[Asset]], notes: list[str]) -> list[IntentCandidate]:
+        candidates: list[IntentCandidate] = []
+        for vuln in assets.get("vulnerability", []):
+            module = self._module_for(vuln)
+            if not module:
+                continue
+            host = vuln.value.get("host")
+            if not host:
+                url = vuln.value.get("url", "")
+                host = urlparse(url).hostname or task.pinned_address or task.target_name
+            candidates.append(IntentCandidate(
+                type="exploit_check", target=host, payload={"module": module}, confidence="medium",
+                rationale=(f"Non-exploiting Metasploit `check` for {vuln.value.get('cve') or vuln.key} on {host}; "
+                           f"candidate came from {vuln.value.get('template') or 'a vulnerability scan'}."),
+                anchors=[f"asset:vulnerability:{vuln.key}"],
+            ))
+        for check in assets.get("fact", []):
+            if check.value.get("intent_type") != "exploit_check":
+                continue
+            if not check.value.get("vulnerable"):
+                continue
+            module = check.value.get("module")
+            host = check.value.get("host")
+            if not module or not host:
+                continue
+            candidates.append(IntentCandidate(
+                type="exploit_run", target=host,
+                payload={"module": module, "command": "id", "payload": "cmd/unix/generic"},
+                confidence="low",
+                rationale=(f"The configured module confirmed {host} as vulnerable. Exploitation executes only `id` "
+                           "and is intrusive; an analyst must approve it."),
+                requires=[check.value.get("intent")] if check.value.get("intent") else [],
+            ))
+        for cred in assets.get("credential", []):
+            if not cred.value.get("valid") or not cred.value.get("password"):
+                continue
+            host = cred.value.get("host")
+            protocol = cred.value.get("protocol")
+            if not host or protocol not in ("smb", "ldap", "winrm", "ssh"):
+                continue
+            for command in ("whoami", "hostname"):
+                candidates.append(IntentCandidate(
+                    type="lateral_exec", target=host,
+                    payload={"protocol": protocol, "username": cred.value.get("username"),
+                             "password": cred.value.get("password"), "domain": cred.value.get("domain", ""),
+                             "command": command},
+                    confidence="medium",
+                    rationale=(f"Read-only post-exploitation (`{command}`) with the already-validated credential "
+                               f"for {cred.value.get('username')} over {protocol}."),
+                    anchors=[f"asset:credential:{cred.key}"],
+                ))
+        if task.objective in ("credentials", "ad", "full"):
+            notes.append("credential and AD attacks need supplied credentials; none were added automatically")
+        return candidates
+
+    def _post(self, task: Task, assets: dict[str, list[Asset]], notes: list[str]) -> list[IntentCandidate]:
+        # Post-exploitation is planned by _attack only after a validated credential; keep post empty otherwise.
+        notes.append("no further post-exploitation actions are safe to plan automatically")
+        return []
+
+    # -- helpers -------------------------------------------------------------
+    @staticmethod
+    def _urls(assets: dict[str, list[Asset]]) -> list[str]:
+        seen: list[str] = []
+        for asset in assets.get("endpoint", []):
+            url = asset.value.get("url") or (asset.key if asset.key.startswith("http") else None)
+            if url and url not in seen:
+                seen.append(url)
+        for asset in assets.get("vulnerability", []):
+            url = asset.value.get("url")
+            if url and url not in seen:
+                seen.append(url)
+        return seen
+
+    @staticmethod
+    def _is_interesting_url(assets: dict[str, list[Asset]], url: str) -> bool:
+        for asset in assets.get("endpoint", []):
+            if asset.value.get("url") == url:
+                status = asset.value.get("status")
+                ctype = (asset.value.get("content_type") or "").lower()
+                return status in (200, 201, 204, 301, 302, 307, 308, 401, 403) and (
+                    not ctype or any(t in ctype for t in ("html", "text", "json", "xml", "javascript")))
+        return False
+
+    @staticmethod
+    def _parameterised_urls(assets: dict[str, list[Asset]]) -> list[str]:
+        seen = []
+        for asset in assets.get("endpoint", []):
+            url = asset.value.get("url") or ""
+            if url and parse_qsl(urlparse(url).query, keep_blank_values=True) and url not in seen:
+                seen.append(url)
+        for asset in assets.get("parameter", []):
+            url = asset.value.get("url")
+            if url and url not in seen:
+                seen.append(url)
+        return seen
+
+    def _module_for(self, vuln: Asset) -> str | None:
+        cve = (vuln.value.get("cve") or "").upper()
+        if cve and cve in self.config.exploit_modules:
+            return self.config.exploit_modules[cve]
+        module = vuln.value.get("module")
+        if module in set(self.config.exploit_modules.values()):
+            return module
+        return None
+
+
+def store_asset(assets: dict[str, list[Asset]], kind: str, key: str) -> Asset | None:
+    for asset in assets.get(kind, []):
+        if key in (asset.key, f"http://{asset.key}", f"https://{asset.key}"):
+            return asset
+    return None
+
+
+def candidate_json(candidate: IntentCandidate) -> dict:
+    return {
+        "type": candidate.type, "target": candidate.target, "payload": candidate.payload,
+        "rationale": candidate.rationale, "confidence": candidate.confidence,
+        "source": candidate.source, "source_ref": candidate.source_ref, "requires": candidate.requires,
+        "anchors": candidate.anchors, "phase": candidate.phase,
+    }
+
+
+def fingerprint(candidate: IntentCandidate) -> str:
+    return candidate.fingerprint()
+
+
+def deterministic_json(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"))

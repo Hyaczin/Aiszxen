@@ -1,0 +1,314 @@
+"""Typed records and safety rules for the offensive subsystem.
+
+No shell strings cross this boundary. An intent carries a validated, typed payload; adapters turn
+that payload into an argv list. The LLM (when enabled) may only propose intent *candidates*; every
+candidate passes :class:`aiszx.offensive.validator.IntentValidator` before it can be stored.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from aiszx.assessment.model import FindingDraft
+
+# Task lifecycle -------------------------------------------------------------
+CREATED = "created"
+RUNNING = "running"
+WAITING_APPROVAL = "waiting_approval"
+STOPPED = "stopped"
+COMPLETED = "completed"
+FAILED = "failed"
+BUDGET_EXHAUSTED = "budget_exhausted"
+TERMINAL_TASK_STATES = (COMPLETED, FAILED, BUDGET_EXHAUSTED, STOPPED)
+ACTIVE_TASK_STATES = (CREATED, RUNNING, WAITING_APPROVAL)
+
+# Intent lifecycle -----------------------------------------------------------
+PROPOSED = "proposed"
+PENDING_APPROVAL = "pending_approval"
+APPROVED = "approved"
+INTENT_RUNNING = "running"
+INTENT_COMPLETED = "completed"
+INTENT_FAILED = "failed"
+DENIED = "denied"
+CANCELLED = "cancelled"
+SUPERSEDED = "superseded"
+ACTIVE_INTENT_STATES = (PROPOSED, PENDING_APPROVAL, APPROVED, INTENT_RUNNING)
+CONCLUDED_INTENT_STATES = (INTENT_COMPLETED, INTENT_FAILED, DENIED, CANCELLED, SUPERSEDED)
+
+# Phases ---------------------------------------------------------------------
+PHASES = ("recon", "enum", "attack", "validation", "post", "reporting")
+EXECUTABLE_PHASES = ("recon", "enum", "attack", "validation", "post")
+PHASE_LABELS = {
+    "recon": "Reconnaissance and service confirmation",
+    "enum": "Enumeration and attack-surface discovery",
+    "attack": "Targeted vulnerability discovery and exploitation checks",
+    "validation": "Independent verification of candidate findings",
+    "post": "Post-exploitation impact validation (authorised, bounded)",
+    "reporting": "Reporting",
+}
+
+# Risk -----------------------------------------------------------------------
+RISK_ORDER = ("passive", "active_safe", "active_noisy", "intrusive", "destructive")
+RISK_RANK = {name: i for i, name in enumerate(RISK_ORDER)}
+RISK_LABEL = {
+    "passive": "passive: reads public data only",
+    "active_safe": "active safe: benign requests, no attack payloads",
+    "active_noisy": "active noisy: scanners and crafted inputs; may be logged or rate-limited",
+    "intrusive": "intrusive: exploitation, credential use or command execution",
+    "destructive": "destructive: may change or delete data; never automatic",
+}
+
+# Modes and objectives -------------------------------------------------------
+MODES = ("assisted", "semi_auto", "auto")
+OBJECTIVES = ("full", "web", "credentials", "ad", "custom")
+
+# Type registry --------------------------------------------------------------
+
+@dataclass(frozen=True)
+class IntentTypeSpec:
+    name: str
+    phase: str
+    risk: str
+    tool: str | None
+    description: str
+    requires_approval: bool = False
+    enabled_setting: str | None = None   # OffensiveConfig flag that must be true
+
+    @property
+    def approval_required(self) -> bool:
+        return self.requires_approval or self.risk in ("intrusive", "destructive")
+
+
+INTENT_TYPES: dict[str, IntentTypeSpec] = {
+    spec.name: spec for spec in (
+        IntentTypeSpec("http_probe", "recon", "active_safe", "curl",
+                       "Fetch a URL with curl, record status/headers/body and discover links and forms."),
+        IntentTypeSpec("content_discovery", "enum", "active_noisy", "ffuf",
+                       "Directory and file discovery against a web root with a bounded wordlist."),
+        IntentTypeSpec("vuln_scan", "enum", "active_noisy", "nuclei",
+                       "Run selected nuclei templates against a URL; raw matches become candidate findings."),
+        IntentTypeSpec("sqli_test", "attack", "active_noisy", "sqlmap",
+                       "Bounded sqlmap request testing (never dumps data)."),
+        IntentTypeSpec("exploit_check", "attack", "intrusive", "msfconsole",
+                       "Run a Metasploit module's non-exploiting `check` against one host."),
+        IntentTypeSpec("exploit_run", "attack", "intrusive", "msfconsole",
+                       "Run a Metasploit module with a restricted command payload.",
+                       enabled_setting="allow_exploitation"),
+        IntentTypeSpec("credential_validation", "attack", "active_noisy", "nxc",
+                       "Validate one supplied credential pair against one service; stops on lockout risk."),
+        IntentTypeSpec("lateral_exec", "post", "intrusive", "nxc",
+                       "Execute an allow-listed read-only command with validated credentials.",
+                       enabled_setting="allow_post_exploitation"),
+        IntentTypeSpec("persistence", "post", "destructive", None,
+                       "Persistence is not implemented and is blocked by default.",
+                       enabled_setting="allow_persistence"),
+    )
+}
+
+SAFE_PHASES = EXECUTABLE_PHASES
+
+
+@dataclass
+class Task:
+    id: str
+    engagement_id: str
+    target_id: str
+    target_name: str
+    goal: str
+    objective: str
+    mode: str
+    phase: str
+    status: str
+    created_at: str
+    updated_at: str
+    started_at: str | None
+    ended_at: str | None
+    run_id: str
+    run_dir: str
+    owner_pid: int | None
+    owner_host: str | None
+    pinned_address: str | None
+    budget: dict[str, Any]
+    stats: dict[str, Any]
+    stop_requested: bool
+    stop_reason: str | None
+    error: str | None
+
+
+@dataclass
+class Asset:
+    id: str
+    task_id: str
+    kind: str
+    key: str
+    value: dict[str, Any]
+    source_intent_id: str | None
+    confidence: str
+    sensitive: bool
+    first_seen_at: str
+    last_seen_at: str
+
+
+@dataclass
+class Intent:
+    id: str
+    task_id: str
+    type: str
+    target: str
+    risk: str
+    phase: str
+    state: str
+    payload: dict[str, Any]
+    rationale: str
+    confidence: str
+    source: str
+    source_ref: str | None
+    requires: list[str]
+    anchors: list[str]
+    fingerprint: str
+    approval_id: str | None
+    attempts: int
+    lease_owner: str | None
+    lease_expires_at: str | None
+    result: dict[str, Any]
+    error_class: str | None
+    error_message: str | None
+    created_at: str
+    updated_at: str
+    started_at: str | None
+    ended_at: str | None
+
+    @property
+    def spec(self) -> IntentTypeSpec:
+        return INTENT_TYPES[self.type]
+
+
+@dataclass
+class IntentCandidate:
+    type: str
+    target: str
+    payload: dict[str, Any]
+    rationale: str
+    confidence: str = "medium"
+    source: str = "heuristic"
+    source_ref: str | None = None
+    requires: list[str] = field(default_factory=list)
+    anchors: list[str] = field(default_factory=list)
+    phase: str | None = None
+
+    def fingerprint(self) -> str:
+        raw = json.dumps(
+            {"type": self.type, "target": self.target, "payload": self.payload},
+            sort_keys=True, separators=(",", ":"), default=str,
+        )
+        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+@dataclass
+class AssetCandidate:
+    kind: str
+    key: str
+    value: dict[str, Any]
+    confidence: str = "medium"
+    sensitive: bool = False
+
+
+@dataclass
+class FindingCandidate:
+    draft: FindingDraft
+    intent_id: str | None = None
+    asset_keys: list[str] = field(default_factory=list)
+    facts: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ExecutionResult:
+    ok: bool
+    summary: str
+    facts: dict[str, Any] = field(default_factory=dict)
+    assets: list[AssetCandidate] = field(default_factory=list)
+    findings: list[FindingCandidate] = field(default_factory=list)
+    error_class: str | None = None
+    error_message: str | None = None
+    parsed: dict[str, Any] = field(default_factory=dict)
+    evidence: list[dict[str, Any]] = field(default_factory=list)  # {rel_path, kind, description, sensitive}
+
+
+@dataclass
+class ToolInvocation:
+    argv: list[str]
+    targets: list[str]
+    timeout: int
+    label: str
+    output_files: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ToolOutcome:
+    invocation: ToolInvocation
+    returncode: int | None
+    stdout: str
+    stderr: str
+    timed_out: bool
+    cancelled: bool
+    duration: float
+    error: str | None
+    stdout_rel: str | None = None
+    stderr_rel: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None and not self.timed_out and not self.cancelled and self.returncode == 0
+
+
+@dataclass
+class ScopeContext:
+    target_canonical: str
+    pinned_address: str | None
+    is_in_scope: Any  # callable(value: str) -> bool
+
+
+_SAFE_HOST = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,251}[A-Za-z0-9])?$")
+_SAFE_PATH = re.compile(r"^[A-Za-z0-9._~%!$&'()*+,;=:@/?#\-\[\]]{0,2048}$")
+
+
+def is_safe_host(value: str) -> bool:
+    return bool(_SAFE_HOST.fullmatch(value))
+
+
+def is_safe_path(value: str) -> bool:
+    return bool(value.startswith("/") and _SAFE_PATH.fullmatch(value))
+
+
+def new_intent_id() -> str:
+    from aiszx.core.ids import new_id
+
+    return "I-" + new_id()[:12]
+
+
+def new_task_id() -> str:
+    from aiszx.core.ids import new_id
+
+    return "OT-" + new_id()[:8]
+
+
+def new_asset_id() -> str:
+    from aiszx.core.ids import new_id
+
+    return "OA-" + new_id()[:12]
+
+
+def new_approval_id() -> str:
+    from aiszx.core.ids import new_id
+
+    return "AP-" + new_id()[:10]
+
+
+def new_evidence_id() -> str:
+    from aiszx.core.ids import new_id
+
+    return "OE-" + new_id()[:12]

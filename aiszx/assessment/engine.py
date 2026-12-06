@@ -161,8 +161,11 @@ class Assessor:
                 self.db.execute(
                     "INSERT INTO assessment_results (assessment_id, finding_id, severity, confidence, classification)"
                     " VALUES (?, ?, ?, ?, ?)", (eid, fid, d.severity, d.confidence, findings[-1].classification))
-            gone = [r["id"] for r in self.db.query("SELECT id FROM findings WHERE target_id = ? AND status = 'open'",
-                                                   (target.id,)) if r["id"] not in seen_ids]
+            # Only reconcile findings this engine owns. Offensive findings are maintained by their
+            # task's verification gate and must not be marked not_reproduced by `assess`.
+            gone = [r["id"] for r in self.db.query(
+                "SELECT id FROM findings WHERE target_id = ? AND status = 'open' AND origin = 'assessment'",
+                (target.id,)) if r["id"] not in seen_ids]
             for fid in gone:
                 self.db.execute("UPDATE findings SET status = 'not_reproduced' WHERE id = ?", (fid,))
 

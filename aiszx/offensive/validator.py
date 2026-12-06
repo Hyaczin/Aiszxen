@@ -1,0 +1,332 @@
+"""Intent validation: the only path from a plan (or an LLM) to an executable action.
+
+Validation is intentionally paranoid. A candidate that fails any check is rejected with a human-readable
+reason; it is never "fixed up" silently. Targets are re-checked against the engagement scope here and
+again by the process scope guard immediately before execution.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from ipaddress import ip_address
+from typing import Any, Callable
+from urllib.parse import parse_qsl, unquote, urlparse, urlunparse
+
+from aiszx.core.config import OffensiveConfig
+from aiszx.core.errors import ValidationError
+from aiszx.offensive.models import (
+    INTENT_TYPES,
+    IntentCandidate,
+    IntentTypeSpec,
+    RISK_ORDER,
+    is_safe_host,
+    is_safe_path,
+)
+
+BLOCKED_METADATA_HOSTS = {"169.254.169.254", "metadata.google.internal", "metadata", "instance-data"}
+SAFE_MODULES = "exploit_check/exploit_run module must be one of offensive.exploit_modules values"
+ALLOWED_PROTOCOLS = ("smb", "ldap", "winrm", "ssh", "ftp", "mssql")
+ALLOWED_MSF_OPTIONS = {
+    "RHOSTS", "RPORT", "RPORT", "TARGETURI", "URI", "SSL", "VHOST", "DOMAIN", "USERNAME", "PASSWORD",
+    "SMBUser", "SMBPass", "SMBDomain", "CMD", "LHOST", "LPORT", "PAYLOAD", "TARGET",
+}
+ALLOWED_MSF_PAYLOADS = {"cmd/unix/generic", "cmd/windows/generic"}
+LATERAL_COMMANDS = {"whoami", "hostname", "id", "ipconfig", "pwd", "systeminfo"}
+SAFE_VALUE = re.compile(r"^[A-Za-z0-9_./:@?=&%+\-\[\]{} ]{1,512}$")
+SAFE_USER = re.compile(r"^[A-Za-z0-9._@\\\-]{1,128}$")
+SAFE_MODULE = re.compile(r"^[A-Za-z0-9_./\-]{1,200}$")
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+class IntentRejected(ValidationError):
+    pass
+
+
+@dataclass
+class Bounds:
+    max_intents: int
+    max_intents_per_type: int
+    max_duration_seconds: int
+    max_phase_seconds: int
+    max_attempts: int
+
+
+@dataclass
+class ValidatedIntent:
+    candidate: IntentCandidate
+    target: str
+    payload: dict[str, Any]
+    risk: str
+    phase: str
+    approval_required: bool
+    warnings: list[str] = field(default_factory=list)
+
+
+class IntentValidator:
+    def __init__(self, config: OffensiveConfig, *, is_in_scope: Callable[[str], bool],
+                 exists_asset: Callable[[str], bool] | None = None) -> None:
+        self.config = config
+        self.is_in_scope = is_in_scope
+        self.exists_asset = exists_asset or (lambda _key: True)
+
+    def validate(self, candidate: IntentCandidate, *, mode: str) -> ValidatedIntent:
+        spec = INTENT_TYPES.get(candidate.type)
+        if spec is None:
+            raise IntentRejected(f"unknown intent type {candidate.type!r}")
+        if candidate.type in self.config.blocked_intent_types:
+            raise IntentRejected(f"intent type {candidate.type!r} is blocked by configuration")
+        if self.config.allowed_intent_types and candidate.type not in self.config.allowed_intent_types:
+            raise IntentRejected(f"intent type {candidate.type!r} is not in offensive.allowed_intent_types")
+        if spec.enabled_setting:
+            enabled = bool(getattr(self.config, spec.enabled_setting))
+            if not enabled:
+                raise IntentRejected(
+                    f"{candidate.type} requires offensive.{spec.enabled_setting}=true; it is currently disabled")
+        if candidate.type == "persistence":
+            raise IntentRejected("persistence is not implemented and is blocked")
+
+        target = self._target(candidate.type, candidate.target)
+        payload = self._payload(candidate.type, candidate.payload, target)
+        self._check_scope(target, candidate.type)
+        self._check_refs(candidate)
+        if candidate.confidence not in ("low", "medium", "high"):
+            raise IntentRejected("confidence must be low, medium or high")
+        if not candidate.rationale or len(candidate.rationale) > 1000:
+            raise IntentRejected("rationale is required and must be at most 1000 characters")
+        if CONTROL.search(candidate.rationale):
+            raise IntentRejected("rationale contains control characters")
+        warnings: list[str] = []
+        if spec.risk in ("intrusive", "destructive"):
+            warnings.append("this action is intrusive and always requires explicit approval")
+        return ValidatedIntent(candidate, target, payload, spec.risk, candidate.phase or spec.phase,
+                               self.approval_required(spec, mode), warnings)
+
+    # -- policy --------------------------------------------------------------
+    def approval_required(self, spec: IntentTypeSpec, mode: str) -> bool:
+        if spec.risk in ("intrusive", "destructive"):
+            return True
+        if mode == "assisted":
+            return self.config.approval_assisted == "all"
+        if mode == "semi_auto":
+            return spec.risk in self.config.approval_semi_auto_risks
+        if mode == "auto":
+            return spec.risk in self.config.approval_auto_risks
+        raise IntentRejected(f"unknown mode {mode!r}")
+
+    # -- targets -------------------------------------------------------------
+    def _target(self, intent_type: str, raw: str) -> str:
+        if not raw or len(raw) > 2048 or CONTROL.search(raw):
+            raise IntentRejected("target is empty, too long or contains control characters")
+        if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test"):
+            return self._url(raw)
+        if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec"):
+            return self._hostport(raw)
+        raise IntentRejected(f"no target validator for {intent_type}")
+
+    def _url(self, raw: str) -> str:
+        parsed = urlparse(raw.strip())
+        if parsed.scheme.lower() not in ("http", "https"):
+            raise IntentRejected("only http and https URLs are allowed")
+        if parsed.username or parsed.password:
+            raise IntentRejected("URLs must not contain credentials")
+        host = parsed.hostname
+        if not host:
+            raise IntentRejected("URL has no host")
+        self._host(host)
+        try:
+            port = parsed.port
+        except ValueError as exc:
+            raise IntentRejected(f"invalid URL port: {exc}") from None
+        if port is not None and not (1 <= port <= 65535):
+            raise IntentRejected("URL port must be 1-65535")
+        decoded_path = unquote(parsed.path or "/")
+        if ".." in decoded_path.split("/") or "\x00" in decoded_path:
+            raise IntentRejected("URL path traversal is not allowed")
+        if not is_safe_path(parsed.path or "/"):
+            raise IntentRejected("URL path contains characters this subsystem does not send")
+        query = parsed.query
+        if len(query) > 2048 or any(c in query for c in "\r\n\x00"):
+            raise IntentRejected("URL query is too long or contains control characters")
+        for key, _ in parse_qsl(query, keep_blank_values=True):
+            if not key or len(key) > 128:
+                raise IntentRejected("URL query parameter names must be 1-128 characters")
+        netloc = host.lower()
+        if ":" in netloc and not netloc.startswith("["):
+            netloc = f"[{netloc}]"
+        if port is not None:
+            netloc = f"{netloc}:{port}"
+        return urlunparse((parsed.scheme.lower(), netloc, parsed.path or "/", "", query, ""))
+
+    def _hostport(self, raw: str) -> str:
+        value = raw.strip()
+        if value.startswith("["):
+            end = value.find("]")
+            if end < 0:
+                raise IntentRejected("invalid IPv6 target")
+            host, rest = value[1:end], value[end + 1:]
+            if rest and not rest.startswith(":"):
+                raise IntentRejected("invalid host:port")
+            port = rest[1:] if rest else ""
+        elif value.count(":") == 1:
+            host, port = value.rsplit(":", 1)
+        else:
+            host, port = value, ""
+        self._host(host)
+        if port:
+            if not port.isdigit() or not (1 <= int(port) <= 65535):
+                raise IntentRejected("invalid target port")
+            port = str(int(port))
+        result = host.lower()
+        if ":" in result and not result.startswith("["):
+            result = f"[{result}]"
+        return f"{result}:{port}" if port else result
+
+    def _host(self, host: str) -> None:
+        if not host or len(host) > 253 or CONTROL.search(host):
+            raise IntentRejected("invalid host")
+        if host.lower() in BLOCKED_METADATA_HOSTS:
+            raise IntentRejected("cloud metadata endpoints are never valid targets in this subsystem")
+        try:
+            ip_address(host)
+            return
+        except ValueError:
+            pass
+        if not is_safe_host(host) or ".." in host or host.startswith("-"):
+            raise IntentRejected(f"invalid host name {host!r}")
+
+    def _check_scope(self, target: str, intent_type: str) -> None:
+        check = urlparse(target).hostname if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test") else target
+        if check is None:
+            raise IntentRejected("could not determine target host")
+        if ":" in check and not check.startswith("["):
+            # hostport() formats IPv6 with brackets; urlparse returns it without them.
+            pass
+        if not self.is_in_scope(check):
+            raise IntentRejected(f"target {check!r} is not in the engagement scope")
+
+    def _check_refs(self, candidate: IntentCandidate) -> None:
+        for ref in candidate.anchors:
+            if not self.exists_asset(ref):
+                raise IntentRejected(f"anchor {ref!r} does not reference a known asset")
+        if len(candidate.requires) > 10:
+            raise IntentRejected("an intent may depend on at most 10 intents")
+
+    # -- payload validation --------------------------------------------------
+    def _payload(self, intent_type: str, payload: dict[str, Any], target: str) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise IntentRejected("payload must be an object")
+        if intent_type == "http_probe":
+            self._keys(payload, set())
+            return {}
+        if intent_type == "content_discovery":
+            self._keys(payload, set())
+            return {}
+        if intent_type == "vuln_scan":
+            self._keys(payload, {"severities"})
+            severities = payload.get("severities", list(self.config.nuclei_severities))
+            if not isinstance(severities, list) or not severities:
+                raise IntentRejected("vuln_scan severities must be a non-empty list")
+            bad = set(severities) - {"critical", "high", "medium", "low", "info", "unknown"}
+            if bad:
+                raise IntentRejected(f"invalid nuclei severity: {', '.join(sorted(bad))}")
+            return {"severities": severities}
+        if intent_type == "sqli_test":
+            self._keys(payload, {"parameter", "technique", "data"})
+            param = payload.get("parameter")
+            if param is not None and (not isinstance(param, str) or not re.fullmatch(r"[A-Za-z0-9_.\[\]-]{1,128}", param)):
+                raise IntentRejected("sqli_test parameter is invalid")
+            technique = str(payload.get("technique", "B")).upper()
+            if technique not in ("B", "T", "U", "E"):
+                raise IntentRejected("sqli_test technique must be B, T, U or E")
+            data = payload.get("data")
+            if data is not None:
+                if not isinstance(data, str) or len(data) > 2048 or CONTROL.search(data):
+                    raise IntentRejected("sqli_test data must be a short, control-free form string")
+                if not re.fullmatch(r"[A-Za-z0-9_.%+&=;\[\]\-]{0,2048}", data):
+                    raise IntentRejected("sqli_test data contains unsupported characters")
+            if not urlparse(target).query and not data:
+                raise IntentRejected("sqli_test needs a URL with a query string or an explicit form body")
+            return {"parameter": param, "technique": technique, **({"data": data} if data else {})}
+        if intent_type in ("exploit_check", "exploit_run"):
+            allowed = {"module", "options"} | ({"payload", "command", "lhost", "lport"} if intent_type == "exploit_run" else set())
+            self._keys(payload, allowed)
+            module = payload.get("module")
+            if not isinstance(module, str) or module not in set(self.config.exploit_modules.values()):
+                raise IntentRejected(SAFE_MODULES)
+            options = payload.get("options") or {}
+            if not isinstance(options, dict) or len(options) > 20:
+                raise IntentRejected("msf options must be an object with at most 20 entries")
+            clean_options = {}
+            for key, value in options.items():
+                if not isinstance(key, str) or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,31}", key):
+                    raise IntentRejected("msf option names must be uppercase identifiers")
+                if key not in ALLOWED_MSF_OPTIONS:
+                    raise IntentRejected(f"msf option {key} is not allowed")
+                if not isinstance(value, (str, int, bool)):
+                    raise IntentRejected(f"msf option {key} must be a scalar")
+                text = str(value)
+                if not SAFE_VALUE.fullmatch(text) or CONTROL.search(text):
+                    raise IntentRejected(f"msf option {key} contains unsupported characters")
+                clean_options[key] = text
+            if intent_type == "exploit_check":
+                return {"module": module, "options": clean_options}
+            payload_name = payload.get("payload", "cmd/unix/generic")
+            if payload_name not in ALLOWED_MSF_PAYLOADS:
+                raise IntentRejected(f"payload must be one of {', '.join(sorted(ALLOWED_MSF_PAYLOADS))}")
+            command = payload.get("command")
+            if not isinstance(command, str) or not re.fullmatch(r"(id|whoami|hostname|pwd|ipconfig|systeminfo)", command):
+                raise IntentRejected("exploit_run command must be one of id, whoami, hostname, pwd, ipconfig, systeminfo")
+            clean_options["PAYLOAD"] = payload_name
+            clean_options["CMD"] = command
+            if payload.get("lhost") is not None:
+                lhost = str(payload["lhost"])
+                if not is_safe_host(lhost):
+                    raise IntentRejected("invalid LHOST")
+                clean_options["LHOST"] = lhost
+            if payload.get("lport") is not None:
+                if not str(payload["lport"]).isdigit() or not (1 <= int(payload["lport"]) <= 65535):
+                    raise IntentRejected("invalid LPORT")
+                clean_options["LPORT"] = str(payload["lport"])
+            return {"module": module, "options": clean_options, "payload": payload_name, "command": command}
+        if intent_type in ("credential_validation", "lateral_exec"):
+            allowed = {"protocol", "username", "password", "domain"} | ({"command"} if intent_type == "lateral_exec" else set())
+            self._keys(payload, allowed)
+            protocol = str(payload.get("protocol", "smb")).lower()
+            if protocol not in ALLOWED_PROTOCOLS:
+                raise IntentRejected(f"protocol must be one of {', '.join(ALLOWED_PROTOCOLS)}")
+            username = payload.get("username")
+            password = payload.get("password")
+            domain = payload.get("domain", "")
+            if not isinstance(username, str) or not SAFE_USER.fullmatch(username):
+                raise IntentRejected("username is invalid")
+            if not isinstance(password, str) or not (1 <= len(password) <= 256) or CONTROL.search(password):
+                raise IntentRejected("password must be 1-256 characters without control characters")
+            if domain and (not isinstance(domain, str) or not SAFE_USER.fullmatch(str(domain))):
+                raise IntentRejected("domain is invalid")
+            clean = {"protocol": protocol, "username": username, "password": password,
+                     **({"domain": str(domain)} if domain else {})}
+            if intent_type == "lateral_exec":
+                command = payload.get("command")
+                if command not in LATERAL_COMMANDS:
+                    raise IntentRejected(f"lateral command must be one of {', '.join(sorted(LATERAL_COMMANDS))}")
+                clean["command"] = command
+            return clean
+        raise IntentRejected(f"no payload validator for {intent_type}")
+
+    @staticmethod
+    def _keys(payload: dict[str, Any], allowed: set[str]) -> None:
+        unknown = set(payload) - allowed
+        if unknown:
+            raise IntentRejected(f"unsupported payload key(s): {', '.join(sorted(unknown))}")
+
+
+def risk_allowed_by_ceiling(risk: str, ceiling: str) -> bool:
+    return RISK_ORDER.index(risk) <= RISK_ORDER.index(ceiling)
+
+
+def normalize_risk_ceiling(value: str) -> str:
+    value = value.strip().lower().replace("-", "_")
+    if value not in RISK_ORDER:
+        raise ValidationError(f"risk ceiling must be one of {', '.join(RISK_ORDER)}")
+    return value

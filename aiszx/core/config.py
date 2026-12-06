@@ -86,6 +86,42 @@ FRAMEWORK_SCHEMA: dict[str, Any] = {
         "protected_subdirs": ListOf(str),
         "enumeration_categories": ListOf(str),
     },
+    "offensive": {
+        "enabled": bool,
+        "require_authorisation_ref": bool,
+        "allow_exploitation": bool,
+        "allow_post_exploitation": bool,
+        "allow_persistence": bool,
+        "allow_destructive": bool,
+        "allowed_intent_types": ListOf(str),
+        "blocked_intent_types": ListOf(str),
+        "approvals": {
+            "assisted": Choice("all", "none"),
+            "semi_auto_risks": ListOf(str),
+            "auto_risks": ListOf(str),
+        },
+        "budget": {
+            "max_intents": int,
+            "max_intents_per_type": int,
+            "max_duration_seconds": int,
+            "max_phase_seconds": int,
+            "max_concurrent_workers": int,
+            "max_attempts": int,
+        },
+        "timeouts": MapOf(int),
+        "max_output_bytes": int,
+        "wordlist": Optional(str),
+        "nuclei_templates": Optional(str),
+        "nuclei_severities": ListOf(str),
+        "exploit_modules": MapOf(str, key_re=r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"),
+        "llm": {
+            "enabled": bool,
+            "model": str,
+            "base_url": str,
+            "timeout": int,
+            "max_proposals": int,
+        },
+    },
 }
 
 
@@ -195,6 +231,48 @@ class OrchestratorConfig:
 
 
 @dataclass(frozen=True)
+class OffensiveBudget:
+    max_intents: int
+    max_intents_per_type: int
+    max_duration_seconds: int
+    max_phase_seconds: int
+    max_concurrent_workers: int
+    max_attempts: int
+
+
+@dataclass(frozen=True)
+class OffensiveLlmConfig:
+    enabled: bool
+    model: str
+    base_url: str
+    timeout: int
+    max_proposals: int
+
+
+@dataclass(frozen=True)
+class OffensiveConfig:
+    enabled: bool
+    require_authorisation_ref: bool
+    allow_exploitation: bool
+    allow_post_exploitation: bool
+    allow_persistence: bool
+    allow_destructive: bool
+    allowed_intent_types: tuple[str, ...]
+    blocked_intent_types: tuple[str, ...]
+    approval_assisted: str
+    approval_semi_auto_risks: tuple[str, ...]
+    approval_auto_risks: tuple[str, ...]
+    budget: OffensiveBudget
+    timeouts: Mapping[str, int]
+    max_output_bytes: int
+    wordlist: str | None
+    nuclei_templates: str | None
+    nuclei_severities: tuple[str, ...]
+    exploit_modules: Mapping[str, str]
+    llm: OffensiveLlmConfig
+
+
+@dataclass(frozen=True)
 class FrameworkConfig:
     data_dir: Path
     user_config_dir: Path
@@ -204,6 +282,7 @@ class FrameworkConfig:
     scope: ScopeConfig
     workspace: WorkspaceConfig
     orchestrator: OrchestratorConfig
+    offensive: OffensiveConfig
     raw: Mapping[str, Any]
 
     @property
@@ -264,6 +343,30 @@ def _build(merged: dict[str, Any], *, data_dir: Path, user_config_dir: Path, sou
     if lg["max_bytes"] < 0 or lg["backup_count"] < 0:
         raise ConfigError("logging.max_bytes and logging.backup_count must be >= 0")
 
+    off = merged["offensive"]
+    budget = off["budget"]
+    for name in ("max_intents", "max_intents_per_type", "max_duration_seconds", "max_phase_seconds",
+                 "max_concurrent_workers", "max_attempts"):
+        if budget[name] < 1:
+            raise ConfigError(f"offensive.budget.{name} must be >= 1")
+    if off["max_output_bytes"] < 1024:
+        raise ConfigError("offensive.max_output_bytes must be >= 1024")
+    if off["llm"]["timeout"] < 1:
+        raise ConfigError("offensive.llm.timeout must be >= 1")
+    if off["llm"]["max_proposals"] < 0:
+        raise ConfigError("offensive.llm.max_proposals must be >= 0")
+    if off["llm"]["enabled"] and not off["llm"]["model"]:
+        raise ConfigError("offensive.llm.model must be set when offensive.llm.enabled is true")
+    if any(v < 1 for v in off["timeouts"].values()):
+        raise ConfigError("offensive.timeouts values must be >= 1 second")
+    risks = {"passive", "active_safe", "active_noisy", "intrusive", "destructive"}
+    for name in ("semi_auto_risks", "auto_risks"):
+        unknown = set(off["approvals"][name]) - risks
+        if unknown:
+            raise ConfigError(f"offensive.approvals.{name}: unknown risk(s): {', '.join(sorted(unknown))}")
+    if off["allowed_intent_types"] and set(off["blocked_intent_types"]) - set(off["allowed_intent_types"]):
+        raise ConfigError("offensive.blocked_intent_types must also appear in allowed_intent_types")
+
     return FrameworkConfig(
         data_dir=data_dir,
         user_config_dir=user_config_dir,
@@ -280,6 +383,27 @@ def _build(merged: dict[str, Any], *, data_dir: Path, user_config_dir: Path, sou
             enumeration_categories=tuple(ws["enumeration_categories"]),
         ),
         orchestrator=OrchestratorConfig(**oc),
+        offensive=OffensiveConfig(
+            enabled=off["enabled"],
+            require_authorisation_ref=off["require_authorisation_ref"],
+            allow_exploitation=off["allow_exploitation"],
+            allow_post_exploitation=off["allow_post_exploitation"],
+            allow_persistence=off["allow_persistence"],
+            allow_destructive=off["allow_destructive"],
+            allowed_intent_types=tuple(off["allowed_intent_types"]),
+            blocked_intent_types=tuple(off["blocked_intent_types"]),
+            approval_assisted=off["approvals"]["assisted"],
+            approval_semi_auto_risks=tuple(off["approvals"]["semi_auto_risks"]),
+            approval_auto_risks=tuple(off["approvals"]["auto_risks"]),
+            budget=OffensiveBudget(**budget),
+            timeouts=dict(off["timeouts"]),
+            max_output_bytes=off["max_output_bytes"],
+            wordlist=off["wordlist"],
+            nuclei_templates=off["nuclei_templates"],
+            nuclei_severities=tuple(off["nuclei_severities"]),
+            exploit_modules=dict(off["exploit_modules"]),
+            llm=OffensiveLlmConfig(**off["llm"]),
+        ),
         raw=merged,
     )
 

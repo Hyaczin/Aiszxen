@@ -1,0 +1,388 @@
+"""Bounded adapters for the intent types in :mod:`aiszx.offensive.intents`.
+
+Each adapter is a thin, auditable translation from an approved intent to one command plus a parser.
+They are not modules: they never run automatically and they never chain commands.
+"""
+
+from __future__ import annotations
+
+import html
+import re
+from pathlib import Path
+from urllib.parse import urlparse
+
+from aiszx.core import paths
+from aiszx.modules.base import Command
+from aiszx.offensive.intents import IntentError
+from aiszx.offensive.models import AssetCandidate, Intent, IntentFact
+from aiszx.offensive.tools.base import ToolContext, ToolOutcome, parse_json_lines
+
+SAFE_EXEC_COMMANDS = ("id", "whoami", "hostname")
+
+
+def execute(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    handler = {
+        "http_probe": http_probe,
+        "content_discovery": content_discovery,
+        "vuln_scan": vuln_scan,
+        "sqli_test": sqli_test,
+        "exploit_check": exploit_check,
+        "exploit_run": exploit_run,
+        "credential_validation": credential_validation,
+        "lateral_exec": lateral_exec,
+        "persistence": _persistence,
+    }.get(intent.type)
+    if handler is None:
+        raise IntentError(f"no adapter for intent type {intent.type!r}")
+    ctx.record_context(intent)
+    outcome = handler(intent, ctx)
+    ctx.record(intent, outcome)
+    return outcome
+
+
+# -- web ---------------------------------------------------------------------
+def http_probe(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    url = intent.target
+    out = ctx.artifact_dir(intent)
+    headers = out / "headers.txt"
+    body = out / "body.bin"
+    stats = out / "stats.txt"
+    cmd = Command(
+        label="http_probe",
+        tool="curl",
+        argv=[
+            "-sS", "-k", "--max-redirs", "0", "--path-as-is",
+            "--connect-timeout", "10", "--max-time", "20", "--max-filesize", "2097152",
+            "-A", "Aiszx/1.0 (scope-checked offensive assessment)",
+            "-D", str(headers), "-o", str(body), "-w", "%{http_code}\\n%{content_type}\\n%{size_download}\\n%{url_effective}\\n",
+            url,
+        ],
+        targets=[urlparse(url).hostname or url],
+        timeout=ctx.app.config.offensive.timeouts.get("http_probe", 30),
+        env={"CURL_HOME": str(out)},
+    )
+    result = ctx.run(cmd, out_dir=out)
+    if not result.succeeded:
+        return result
+    header_text = ctx.read_text(headers, 256_000)
+    body_text = ctx.read_text(body, 524_288)
+    raw_stats = ctx.read_text(stats, 4_096).splitlines()
+    status = _int(raw_stats[0]) if raw_stats else None
+    content_type = (raw_stats[1] if len(raw_stats) > 1 else "").strip()
+    size = _int(raw_stats[2]) if len(raw_stats) > 2 else None
+    effective = (raw_stats[3] if len(raw_stats) > 3 else url).strip()
+    title = _title(body_text)
+    server = _header(header_text, "server")
+    location = _header(header_text, "location")
+    powered = _header(header_text, "x-powered-by")
+    value = {"url": effective or url, "status": status, "content_type": content_type, "size": size,
+             "title": title, "server": server, "location": location, "x_powered_by": powered,
+             "headers_file": headers.name, "body_file": body.name}
+    result.summary = f"HTTP {status or '?'} {content_type or ''} {('title=' + title) if title else ''}".strip()
+    result.facts.append(IntentFact("http.status", value, "http_probe"))
+    result.assets.append(AssetCandidate("endpoint", f"endpoint:{effective or url}", value))
+    if server:
+        result.assets.append(AssetCandidate("technology", f"technology:server:{server}", {"name": server, "source": "header"}))
+    if powered:
+        result.assets.append(AssetCandidate("technology", f"technology:powered-by:{powered}", {"name": powered, "source": "header"}))
+    if status and 300 <= status < 400 and location:
+        result.limitations.append(f"redirect to {location} not followed (keeps execution inside the checked host)")
+    result.artifacts = {"status": status, "content_type": content_type, "title": title,
+                        "headers": headers.name, "body": body.name}
+    return result
+
+
+def content_discovery(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    url = intent.target
+    out = ctx.artifact_dir(intent)
+    wordlist = _wordlist(ctx)
+    if not wordlist.is_file():
+        return ToolOutcome(status="failed", summary=f"wordlist not found: {wordlist}",
+                           error=f"set offensive.wordlist or create {wordlist}", limitations=["no content discovery ran"])
+    results = out / "gobuster.txt"
+    cmd = Command(
+        label="content_discovery", tool="gobuster",
+        argv=["dir", "-u", url, "-w", str(wordlist), "-q", "-k", "--no-error", "-t", "10",
+              "--timeout", "10s", "-o", str(results)],
+        targets=[urlparse(url).hostname or url],
+        timeout=ctx.app.config.offensive.timeouts.get("content_discovery", 600),
+    )
+    result = ctx.run(cmd, out_dir=out)
+    if not result.succeeded:
+        return result
+    text = ctx.read_text(results, 1_000_000)
+    found = []
+    for line in text.splitlines():
+        m = re.match(r"^\s*(/\S*)\s+\(Status:\s*(\d{3})\)(?:\s+\[Size:\s*(\d+)\])?", line)
+        if not m:
+            continue
+        path, status, size = m.group(1), int(m.group(2)), _int(m.group(3))
+        found.append({"path": path, "status": status, "size": size})
+        full = url.rstrip("/") + path
+        result.assets.append(AssetCandidate("endpoint", f"endpoint:{full}", {
+            "url": full, "status": status, "size": size, "source": "content_discovery"}))
+    result.summary = f"content discovery on {url}: {len(found)} path(s) returned a response"
+    result.facts.append(IntentFact("web.paths", {"url": url, "paths": found[:500], "count": len(found)}, "content_discovery"))
+    if not found:
+        result.limitations.append("the bounded wordlist found no paths; this is not proof that none exist")
+    result.artifacts = {"count": len(found), "results": results.name}
+    return result
+
+
+def vuln_scan(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    url = intent.target
+    out = ctx.artifact_dir(intent)
+    findings = out / "nuclei.jsonl"
+    severities = intent.payload.get("severities") or list(ctx.app.config.offensive.nuclei_severities)
+    argv = ["-u", url, "-jsonl", "-o", str(findings), "-silent", "-no-color",
+            "-severity", ",".join(map(str, severities)), "-rate-limit", "50", "-timeout", "10",
+            "-retries", "1", "-etags", "intrusive,bruteforce,fuzz,dos"]
+    templates = ctx.app.config.offensive.nuclei_templates
+    if templates:
+        argv += ["-t", templates]
+    cmd = Command(label="vuln_scan", tool="nuclei", argv=argv,
+                  targets=[urlparse(url).hostname or url],
+                  timeout=ctx.app.config.offensive.timeouts.get("vuln_scan", 900))
+    result = ctx.run(cmd, out_dir=out)
+    if not result.succeeded:
+        return result
+    rows = parse_json_lines(ctx.read_text(findings, ctx.app.config.offensive.max_output_bytes))
+    seen = set()
+    for row in rows:
+        info = row.get("info") if isinstance(row.get("info"), dict) else {}
+        template = row.get("template-id") or row.get("templateID") or info.get("template-id") or "unknown"
+        matched = row.get("matched-at") or row.get("matched") or row.get("host") or url
+        classification = info.get("classification") if isinstance(info.get("classification"), dict) else {}
+        cve = row.get("cve-id") or row.get("cve") or classification.get("cve-id")
+        if isinstance(cve, list):
+            cve = ",".join(str(c) for c in cve)
+        key = f"{template}:{matched}"
+        if key in seen:
+            continue
+        seen.add(key)
+        value = {"type": "nuclei", "template": template, "name": info.get("name") or template,
+                 "severity": info.get("severity") or "info", "url": matched, "host": urlparse(matched).hostname,
+                 "cve": _first_cve(cve), "description": (info.get("description") or "")[:2000],
+                 "reference": info.get("reference") or [], "matcher": row.get("matcher-name")}
+        result.assets.append(AssetCandidate("vulnerability", f"vuln:{key}", value))
+        result.facts.append(IntentFact("vulnerability.observed", value, "vuln_scan"))
+    result.summary = f"nuclei on {url}: {len(seen)} finding(s)"
+    if not rows:
+        result.limitations.append("no findings from the selected template set; this does not prove the absence of vulnerabilities")
+    result.artifacts = {"findings": len(seen), "results": findings.name}
+    return result
+
+
+def sqli_test(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    url = intent.target
+    out = ctx.artifact_dir(intent)
+    technique = intent.payload.get("technique") or "B"
+    cmd = Command(
+        label="sqli_test", tool="sqlmap",
+        argv=["-u", url, "--batch", "--smart", "--level=1", "--risk=1", "--threads=1",
+              "--timeout=10", "--retries=1", f"--technique={technique}", "--output-dir", str(out / "sqlmap")],
+        targets=[urlparse(url).hostname or url],
+        timeout=ctx.app.config.offensive.timeouts.get("sqli_test", 600),
+    )
+    result = ctx.run(cmd, out_dir=out)
+    if not result.succeeded:
+        return result
+    text = ctx.read_text(result.stdout_path, 2_000_000) + "\n" + ctx.read_text(result.stderr_path, 500_000)
+    vulnerable = bool(re.search(r"is vulnerable|parameter .* is injectable|sqlmap identified the following injection point", text, re.I))
+    parameter = None
+    match = re.search(r"Parameter:\s*([^\s(]+)", text, re.I)
+    if match:
+        parameter = match.group(1)
+    dbms = None
+    match = re.search(r"back-end DBMS:\s*([^\n]+)", text, re.I)
+    if match:
+        dbms = match.group(1).strip()
+    if vulnerable:
+        value = {"type": "sqli", "url": url, "parameter": parameter, "dbms": dbms,
+                 "severity": "high", "evidence": "sqlmap reported an injectable parameter"}
+        result.assets.append(AssetCandidate("vulnerability", f"sqli:{url}:{parameter or 'parameter'}", value))
+        result.facts.append(IntentFact("sqli.confirmed", value, "sqli_test"))
+        result.summary = f"SQL injection confirmed on {url}" + (f" parameter {parameter}" if parameter else "")
+    else:
+        result.summary = f"no SQL injection confirmed on {url}"
+        result.limitations.append("a bounded sqlmap run cannot prove absence of injection")
+    result.artifacts = {"vulnerable": vulnerable, "parameter": parameter, "dbms": dbms}
+    return result
+
+
+# -- exploitation ------------------------------------------------------------
+def exploit_check(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    module = intent.payload.get("module", "")
+    host = intent.target
+    if not module or not module.startswith(("exploit/", "auxiliary/")):
+        raise IntentError("exploit_check needs a Metasploit module path")
+    out = ctx.artifact_dir(intent)
+    script = f"use {module}; set RHOSTS {host}; set THREADS 1; check; exit -y"
+    cmd = Command(label="exploit_check", tool="msfconsole", argv=["-q", "-n", "-x", script],
+                  targets=[host], timeout=ctx.app.config.offensive.timeouts.get("exploit_check", 180))
+    result = ctx.run(cmd, out_dir=out)
+    if not result.succeeded:
+        return result
+    text = ctx.read_text(result.stdout_path, 2_000_000) + "\n" + ctx.read_text(result.stderr_path, 500_000)
+    vulnerable = bool(re.search(r"appears to be vulnerable|The target is vulnerable|vulnerable", text, re.I)) \
+        and not re.search(r"not vulnerable|not exploitable|appears to be safe|check failed", text, re.I)
+    safe = bool(re.search(r"not vulnerable|not exploitable|appears to be safe", text, re.I))
+    value = {"intent_type": "exploit_check", "module": module, "host": host, "vulnerable": vulnerable,
+             "safe": safe, "intent": intent.id,
+             "evidence": _clip(text, 2000)}
+    result.facts.append(IntentFact("exploit.check", value, "exploit_check"))
+    result.facts.append(IntentFact("exploit_check.result", {**value, "intent_type": "exploit_check"}, "exploit_check"))
+    result.summary = f"{module} check on {host}: " + ("vulnerable" if vulnerable else "not confirmed")
+    result.artifacts = {"vulnerable": vulnerable, "module": module, "host": host}
+    return result
+
+
+def exploit_run(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    if not ctx.app.config.offensive.allow_exploitation:
+        return ToolOutcome(status="failed", summary="exploitation is disabled by configuration",
+                           error="offensive.allow_exploitation is false", limitations=["no exploit ran"])
+    module = intent.payload.get("module", "")
+    command = intent.payload.get("command", "id")
+    payload = intent.payload.get("payload", "cmd/unix/generic")
+    host = intent.target
+    if command not in SAFE_EXEC_COMMANDS:
+        raise IntentError(f"exploit_run only permits {', '.join(SAFE_EXEC_COMMANDS)}")
+    if not module.startswith("exploit/"):
+        raise IntentError("exploit_run needs an exploit/... module")
+    out = ctx.artifact_dir(intent)
+    script = (f"use {module}; set RHOSTS {host}; set PAYLOAD {payload}; set CMD {command}; "
+              "set ExitOnSession false; run; sleep 3; exit -y")
+    cmd = Command(label="exploit_run", tool="msfconsole", argv=["-q", "-n", "-x", script],
+                  targets=[host], timeout=ctx.app.config.offensive.timeouts.get("exploit_run", 300))
+    result = ctx.run(cmd, out_dir=out)
+    if not result.succeeded:
+        return result
+    text = ctx.read_text(result.stdout_path, 2_000_000) + "\n" + ctx.read_text(result.stderr_path, 500_000)
+    value = {"intent_type": "exploit_run", "module": module, "host": host, "command": command,
+             "session": bool(re.search(r"Command shell session|Meterpreter session|session \\d+ opened", text, re.I)),
+             "output": _clip(text, 4000)}
+    result.facts.append(IntentFact("exploit.run", value, "exploit_run"))
+    result.summary = f"{module} against {host}: command `{command}` sent"
+    result.artifacts = {"module": module, "host": host, "command": command}
+    return result
+
+
+# -- credentials and post-exploitation --------------------------------------
+def credential_validation(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    host = intent.target
+    protocol = intent.payload.get("protocol", "smb")
+    username = intent.payload.get("username")
+    password = intent.payload.get("password")
+    domain = intent.payload.get("domain", "")
+    if protocol not in ("smb", "ldap", "winrm", "ssh", "mssql"):
+        raise IntentError(f"unsupported credential-validation protocol {protocol!r}")
+    if not username or password is None:
+        raise IntentError("credential_validation needs a username and password")
+    out = ctx.artifact_dir(intent)
+    argv = [protocol, host, "-u", username, "-p", password]
+    if domain:
+        argv += ["-d", domain]
+    cmd = Command(label="credential_validation", tool="netexec", argv=argv, targets=[host],
+                  redact=[password], timeout=ctx.app.config.offensive.timeouts.get("credential_validation", 120))
+    result = ctx.run(cmd, out_dir=out)
+    if result.status in ("unavailable", "timeout", "cancelled", "scope"):
+        return result
+    text = ctx.read_text(result.stdout_path, 2_000_000) + "\n" + ctx.read_text(result.stderr_path, 500_000)
+    valid = bool(re.search(r"\[\+\].*(?:Pwn3d!|STATUS_SUCCESS|\(Pwn3d!\)|SMBv\d)", text, re.I)) \
+        and not re.search(r"STATUS_LOGON_FAILURE|STATUS_ACCOUNT_|AUTHENTICATION_FAILED", text, re.I)
+    admin = bool(re.search(r"Pwn3d!|\(Pwn3d!\)", text, re.I))
+    public = {"protocol": protocol, "host": host, "username": username, "domain": domain,
+              "valid": valid, "admin": admin, "intent": intent.id}
+    result.facts.append(IntentFact("credential.validated", public, "credential_validation"))
+    result.assets.append(AssetCandidate(
+        "credential", f"credential:{protocol}:{host}:{username}",
+        {**public, "password": password}, sensitive=True))
+    result.summary = f"{protocol} credentials for {username}@{host}: " + ("valid" if valid else "not accepted")
+    result.artifacts = {**public, "password": "***"}
+    result.sensitive = True
+    return result
+
+
+def lateral_exec(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    if not ctx.app.config.offensive.allow_post_exploitation:
+        return ToolOutcome(status="failed", summary="post-exploitation is disabled by configuration",
+                           error="offensive.allow_post_exploitation is false")
+    command = intent.payload.get("command", "")
+    if command not in SAFE_EXEC_COMMANDS:
+        raise IntentError(f"lateral_exec only permits read-only commands: {', '.join(SAFE_EXEC_COMMANDS)}")
+    protocol = intent.payload.get("protocol")
+    username = intent.payload.get("username")
+    password = intent.payload.get("password")
+    domain = intent.payload.get("domain", "")
+    host = intent.target
+    if protocol not in ("smb", "winrm", "ssh"):
+        raise IntentError(f"unsupported lateral-exec protocol {protocol!r}")
+    if not username or password is None:
+        raise IntentError("lateral_exec needs a validated username and password")
+    out = ctx.artifact_dir(intent)
+    argv = [protocol, host, "-u", username, "-p", password, "-x", command]
+    if domain:
+        argv += ["-d", domain]
+    cmd = Command(label="lateral_exec", tool="netexec", argv=argv, targets=[host], redact=[password],
+                  timeout=ctx.app.config.offensive.timeouts.get("lateral_exec", 180))
+    result = ctx.run(cmd, out_dir=out)
+    if not result.succeeded:
+        return result
+    text = ctx.read_text(result.stdout_path, 2_000_000) + "\n" + ctx.read_text(result.stderr_path, 500_000)
+    value = {"intent_type": "lateral_exec", "protocol": protocol, "host": host, "username": username,
+             "command": command, "output": _clip(text, 4000)}
+    result.facts.append(IntentFact("lateral.exec", value, "lateral_exec"))
+    result.summary = f"{protocol} `{command}` on {host} as {username}"
+    result.artifacts = {"protocol": protocol, "host": host, "command": command}
+    result.sensitive = True
+    return result
+
+
+def _persistence(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    return ToolOutcome(status="failed", summary="persistence is not implemented and is never run",
+                       error="persistence is blocked by policy", limitations=["no persistence mechanism exists"])
+
+
+# -- helpers -----------------------------------------------------------------
+def _wordlist(ctx: ToolContext) -> Path:
+    configured = ctx.app.config.offensive.wordlist
+    if configured:
+        return Path(configured).expanduser()
+    return paths.SHIPPED_CONFIG_DIR / "wordlists" / "common.txt"
+
+
+def _int(value) -> int | None:
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _header(text: str, name: str) -> str | None:
+    for line in text.splitlines():
+        key, sep, value = line.partition(":")
+        if sep and key.strip().lower() == name:
+            return value.strip()
+    return None
+
+
+def _title(text: str) -> str | None:
+    m = re.search(r"(?is)<title[^>]*>(.*?)</title>", text)
+    if not m:
+        return None
+    title = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", "", m.group(1)))).strip()
+    return title[:300] or None
+
+
+def _first_cve(value) -> str | None:
+    if not value:
+        return None
+    if isinstance(value, list):
+        value = ",".join(str(v) for v in value)
+    m = re.search(r"CVE-\d{4}-\d{4,}", str(value), re.I)
+    return m.group(0).upper() if m else None
+
+
+def _clip(text: str, limit: int) -> str:
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text)
+    return text[-limit:] if len(text) > limit else text
