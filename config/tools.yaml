@@ -228,6 +228,13 @@ tools:
     version_cmd: [--version]
     version_regex: 'sqlmap/(\d+\.\d+(?:\.\d+)?)'
 
+  commix:
+    description: Command-injection testing
+    binaries: [commix]
+    apt: commix
+    pipx: commix
+    version_cmd: [--version]
+
   msfconsole:
     description: Metasploit console (bounded checks and restricted exploits)
     binaries: [msfconsole]

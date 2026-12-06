@@ -48,7 +48,8 @@ class Planner:
             candidates = []
         if task.objective == "web":
             candidates = [c for c in candidates if c.type in
-                          ("http_probe", "content_discovery", "vuln_scan", "sqli_test", "exploit_check")]
+                          ("http_probe", "content_discovery", "vuln_scan", "sqli_test", "cmd_injection_test",
+                           "exploit_check", "rce_command")]
         return Plan(candidates, notes)
 
     # -- phases --------------------------------------------------------------
@@ -92,6 +93,11 @@ class Planner:
                     rationale=f"Test the query parameters of {url} for SQL injection with a bounded request profile.",
                     anchors=anchor,
                 ))
+                candidates.append(IntentCandidate(
+                    type="cmd_injection_test", target=url, payload={}, confidence="low",
+                    rationale=f"Test the query parameters of {url} for command injection with a bounded request profile.",
+                    anchors=anchor,
+                ))
         if not candidates:
             notes.append("no eligible web endpoints for enumeration")
         return candidates
@@ -110,6 +116,19 @@ class Planner:
                 type="exploit_check", target=host, payload={"module": module}, confidence="medium",
                 rationale=(f"Non-exploiting Metasploit `check` for {vuln.value.get('cve') or vuln.key} on {host}; "
                            f"candidate came from {vuln.value.get('template') or 'a vulnerability scan'}."),
+                anchors=[f"asset:vulnerability:{vuln.key}"],
+            ))
+        for vuln in assets.get("vulnerability", []):
+            vtype = vuln.value.get("type")
+            url = vuln.value.get("url")
+            vector = {"sqli": "sqlmap", "cmdi": "commix"}.get(vtype or "")
+            if not url or not vector:
+                continue
+            candidates.append(IntentCandidate(
+                type="rce_command", target=url, payload={"vector": vector, "command": "id"},
+                confidence="low",
+                rationale=(f"Attempt to run `id` through the confirmed {vtype} vector on {url} "
+                           "(post-exploitation; approval required)."),
                 anchors=[f"asset:vulnerability:{vuln.key}"],
             ))
         for check in assets.get("fact", []):

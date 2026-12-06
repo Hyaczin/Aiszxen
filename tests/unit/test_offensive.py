@@ -121,6 +121,30 @@ def test_validator_rejects_bad_ntlm_hash():
         v.validate(candidate, mode="auto")
 
 
+def test_validator_blocks_rce_command_when_post_exploitation_disabled():
+    v = _validator()
+    candidate = IntentCandidate(type="rce_command", target="http://app.lab.local/x",
+                                payload={"vector": "sqlmap", "command": "id"}, rationale="x")
+    with pytest.raises(IntentRejected, match="rce_command"):
+        v.validate(candidate, mode="auto")
+
+
+def test_validator_accepts_rce_command_when_enabled():
+    v = _validator(_config(allow_post_exploitation=True))
+    candidate = IntentCandidate(type="rce_command", target="http://app.lab.local/x",
+                                payload={"vector": "sqlmap", "command": "id"}, rationale="x")
+    out = v.validate(candidate, mode="auto")
+    assert out.risk == "intrusive" and out.approval_required is True
+
+
+def test_validator_accepts_cmd_injection_test():
+    v = _validator()
+    candidate = IntentCandidate(type="cmd_injection_test", target="http://app.lab.local/search?q=1",
+                                payload={}, rationale="x")
+    out = v.validate(candidate, mode="auto")
+    assert out.risk == "active_noisy"
+
+
 # -- planner -----------------------------------------------------------------
 
 def _task(**overrides) -> Task:

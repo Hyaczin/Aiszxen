@@ -118,7 +118,8 @@ class IntentValidator:
     def _target(self, intent_type: str, raw: str) -> str:
         if not raw or len(raw) > 2048 or CONTROL.search(raw):
             raise IntentRejected("target is empty, too long or contains control characters")
-        if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test"):
+        if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
+                           "cmd_injection_test", "rce_command"):
             return self._url(raw)
         if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec",
                            "kerberoast", "pass_the_hash", "dcsync"):
@@ -197,7 +198,8 @@ class IntentValidator:
             raise IntentRejected(f"invalid host name {host!r}")
 
     def _check_scope(self, target: str, intent_type: str) -> None:
-        check = urlparse(target).hostname if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test") else target
+        check = urlparse(target).hostname if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
+                                                             "cmd_injection_test", "rce_command") else target
         if check is None:
             raise IntentRejected("could not determine target host")
         if ":" in check and not check.startswith("["):
@@ -249,6 +251,15 @@ class IntentValidator:
             if not urlparse(target).query and not data:
                 raise IntentRejected("sqli_test needs a URL with a query string or an explicit form body")
             return {"parameter": param, "technique": technique, **({"data": data} if data else {})}
+        if intent_type == "cmd_injection_test":
+            self._keys(payload, {"data"})
+            data = payload.get("data")
+            if data is not None:
+                if not isinstance(data, str) or len(data) > 2048 or CONTROL.search(data):
+                    raise IntentRejected("cmd_injection_test data must be a short, control-free form string")
+                if not re.fullmatch(r"[A-Za-z0-9_.%+&=;\[\]\-]{0,2048}", data):
+                    raise IntentRejected("cmd_injection_test data contains unsupported characters")
+            return {"data": data} if data else {}
         if intent_type in ("exploit_check", "exploit_run"):
             allowed = {"module", "options"} | ({"payload", "command", "lhost", "lport"} if intent_type == "exploit_run" else set())
             self._keys(payload, allowed)
@@ -338,6 +349,15 @@ class IntentValidator:
         if intent_type == "dcsync":
             self._keys(payload, {"domain", "username", "password"})
             return self._domain_creds(payload)
+        if intent_type == "rce_command":
+            self._keys(payload, {"vector", "command"})
+            vector = payload.get("vector")
+            if vector not in ("sqlmap", "commix", "webshell"):
+                raise IntentRejected("rce_command vector must be sqlmap, commix or webshell")
+            command = payload.get("command", "id")
+            if command not in LATERAL_COMMANDS:
+                raise IntentRejected(f"rce_command command must be one of {', '.join(sorted(LATERAL_COMMANDS))}")
+            return {"vector": vector, "command": command}
         raise IntentRejected(f"no payload validator for {intent_type}")
 
     @staticmethod

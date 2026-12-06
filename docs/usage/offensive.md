@@ -58,6 +58,8 @@ python3 pentest.py -e htb-labs offensive continue OT-<id>
 
 **Active Directory.** With `--objective ad` (or `full`) and a validated domain account, the planner chains typical AD steps: `kerberoast` (GetUserSPNs), `dcsync` (secretsdump, for admin accounts) and, once an NTLM hash is replicated, `pass_the_hash` (netexec `-H`). These are all disabled by default and approval-gated — enable them with the `offensive.allow_kerberoasting` / `allow_pass_the_hash` / `allow_dcsync` switches.
 
+**Web exploitation.** With `--objective web` (the default), the planner covers probing, content discovery, vulnerability scanning, SQL-injection (`sqli_test`) and command-injection (`cmd_injection_test`) testing, and exploitation checks. A confirmed SQLi/CMDi finding leads to `rce_command`, which runs one allow-listed read-only command (`id`) through sqlmap/commix (or a webshell) to establish a foothold — disabled by default and approval-gated via `offensive.allow_post_exploitation`.
+
 ## Configuration
 
 The behaviour is governed by the `offensive:` block in `config/framework.yaml` — budget, timeouts, approval policy, allowed/blocked intent types, the `allow_exploitation` / `allow_post_exploitation` switches, and the `exploit_modules` CVE→Metasploit mapping. See [Configuration](../CONFIGURATION.md#offensive).

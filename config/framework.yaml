@@ -51,8 +51,10 @@ offensive:
     - content_discovery
     - vuln_scan
     - sqli_test
+    - cmd_injection_test
     - exploit_check
     - exploit_run
+    - rce_command
     - credential_validation
     - lateral_exec
     - kerberoast
