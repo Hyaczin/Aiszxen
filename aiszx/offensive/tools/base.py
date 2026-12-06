@@ -19,7 +19,7 @@ from aiszx.modules.base import Command
 from aiszx.offensive.models import AssetCandidate, Intent, IntentFact, Task
 from aiszx.offensive.store import OffensiveStore
 from aiszx.orchestrator.orchestrator import inventory_tool_resolver
-from aiszx.orchestrator.toolrunner import ScopeGuard, ToolRunner, ToolUnavailable
+from aiszx.orchestrator.toolrunner import ScopeGuard, ToolRunner
 from aiszx.targets.engagements import Engagement
 
 

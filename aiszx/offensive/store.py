@@ -14,18 +14,15 @@ from typing import Any, Iterable
 
 from aiszx.assessment.model import FindingDraft, finding_id
 from aiszx.core.fsutil import is_within
-from aiszx.core.ids import new_id
 from datetime import datetime, timedelta, timezone
 
 from aiszx.core.timeutil import iso
 from aiszx.db.connection import Database
 from aiszx.offensive.models import (
-    ACTIVE_INTENT_STATES,
     APPROVED,
     Asset,
     AssetCandidate,
     CANCELLED,
-    CONCLUDED_INTENT_STATES,
     INTENT_COMPLETED,
     INTENT_FAILED,
     INTENT_RUNNING,
