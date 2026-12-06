@@ -49,7 +49,7 @@ class Planner:
         if task.objective == "web":
             candidates = [c for c in candidates if c.type in
                           ("http_probe", "content_discovery", "vuln_scan", "sqli_test", "cmd_injection_test",
-                           "exploit_check", "rce_command")]
+                           "exploit_check", "rce_command", "post_recon")]
         return Plan(candidates, notes)
 
     # -- phases --------------------------------------------------------------
@@ -206,9 +206,23 @@ class Planner:
         return candidates
 
     def _post(self, task: Task, assets: dict[str, list[Asset]], notes: list[str]) -> list[IntentCandidate]:
-        # Post-exploitation is planned by _attack only after a validated credential; keep post empty otherwise.
-        notes.append("no further post-exploitation actions are safe to plan automatically")
-        return []
+        candidates: list[IntentCandidate] = []
+        for fh in assets.get("foothold", []):
+            if not fh.value.get("confirmed"):
+                continue
+            vector = fh.value.get("vector")
+            url = fh.value.get("url")
+            host = fh.value.get("host") or task.pinned_address or task.target_name
+            if not url or vector not in ("sqlmap", "commix", "webshell"):
+                continue
+            candidates.append(IntentCandidate(
+                type="post_recon", target=url, payload={"vector": vector}, confidence="medium",
+                rationale=f"Run read-only post-exploitation enumeration through the foothold on {host}.",
+                anchors=[self._anchor(fh)],
+            ))
+        if not candidates:
+            notes.append("no confirmed foothold yet; post-exploitation waits for one")
+        return candidates
 
     @staticmethod
     def _anchor(asset: Asset) -> str:

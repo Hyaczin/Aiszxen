@@ -60,6 +60,8 @@ python3 pentest.py -e htb-labs offensive continue OT-<id>
 
 **Web exploitation.** With `--objective web` (the default), the planner covers probing, content discovery, vulnerability scanning, SQL-injection (`sqli_test`) and command-injection (`cmd_injection_test`) testing, and exploitation checks. A confirmed SQLi/CMDi finding leads to `rce_command`, which runs one allow-listed read-only command (`id`) through sqlmap/commix (or a webshell) to establish a foothold — disabled by default and approval-gated via `offensive.allow_post_exploitation`.
 
+**Post-exploitation.** A confirmed foothold (from `rce_command`) leads to `post_recon`, which runs a bounded batch of read-only enumeration commands (`id`, `uname`, `cat /etc/passwd`, `sudo -l`, `ip addr`, `ps aux`) through the foothold and records the results as a system asset and evidence. It is disabled by default and approval-gated via `offensive.allow_post_exploitation`.
+
 ## Configuration
 
 The behaviour is governed by the `offensive:` block in `config/framework.yaml` — budget, timeouts, approval policy, allowed/blocked intent types, the `allow_exploitation` / `allow_post_exploitation` switches, and the `exploit_modules` CVE→Metasploit mapping. See [Configuration](../CONFIGURATION.md#offensive).

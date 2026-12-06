@@ -145,6 +145,14 @@ def test_validator_accepts_cmd_injection_test():
     assert out.risk == "active_noisy"
 
 
+def test_validator_accepts_post_recon_when_enabled():
+    v = _validator(_config(allow_post_exploitation=True))
+    candidate = IntentCandidate(type="post_recon", target="http://app.lab.local/x",
+                                payload={"vector": "webshell"}, rationale="x")
+    out = v.validate(candidate, mode="auto")
+    assert out.risk == "intrusive" and out.approval_required is True
+
+
 # -- planner -----------------------------------------------------------------
 
 def _task(**overrides) -> Task:
