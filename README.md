@@ -4,7 +4,7 @@
 
 # Aiszxen
 
-**Survey, excavate, assay: reconnaissance and enumeration that never exploits.**
+**Survey, excavate, assay: reconnaissance, enumeration and bounded, approval-gated exploitation.**
 
 A modular recon, enumeration and assessment framework for authorised penetration testing,<br>
 HTB Academy and lab work on Parrot Security OS. Every finding comes with the evidence behind it.

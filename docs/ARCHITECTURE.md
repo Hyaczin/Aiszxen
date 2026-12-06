@@ -4,7 +4,7 @@
 **Date:** 2026-11-25
 **Scope of this document:** Section 21 of the project specification — architecture review, improvements, final layout, schema, module interface, orchestration, recovery, tool detection, challenges and phased plan.
 
-Aiszxen is a human-in-the-loop reconnaissance, enumeration and assessment framework for authorised testing on Parrot Security OS. It automates repetitive collection and organisation work. It never exploits, attacks credentials or performs destructive actions on its own.
+Aiszxen is a human-in-the-loop reconnaissance, enumeration and assessment framework for authorised testing on Parrot Security OS. It automates repetitive collection and organisation work. Its offensive subsystem is bounded and approval-gated: intrusive exploitation and credential use always need your explicit decision, and destructive actions never run on their own.
 
 ---
 
@@ -1139,7 +1139,7 @@ Real use should drive the final list: findings from your next few boxes (command
 
 - SARIF export and an overall complete/partial/failed status per run: candidates for a later milestone (they build on A).
 - PDF output (print the HTML, as today) and any web dashboard.
-- Automatic remediation or anything else that acts on targets: Aiszxen stays assist-only and never exploits.
+- Automatic remediation or anything else that acts on targets without approval: Aiszxen stays assist-only and never acts destructively on its own.
 
 ### 22.3 Decisions (answered 2026-12-06)
 
