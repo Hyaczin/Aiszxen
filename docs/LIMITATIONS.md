@@ -17,7 +17,12 @@
 
 ## Offensive subsystem (Milestone 12)
 
-- **The intent catalogue is a starting set** — `http_probe`, `content_discovery`, `vuln_scan`, `sqli_test`, `cmd_injection_test`, `exploit_check`, `exploit_run`, `rce_command`, `post_recon`, `local_privesc_check`, `reverse_shell`, `post_session`, `local_exploit`, `credential_validation`, `lateral_exec`, `kerberoast`, `pass_the_hash`, `dcsync` (and `persistence`, blocked). Add more by extending `aiszx/offensive/models.py` and adding an adapter.
+- **The intent catalogue is a starting set** — recon (`port_scan`, `http_probe`); enumeration (`content_discovery`, `vuln_scan`, `service_enum`, plus `ftp_enum`, `smb_enum`, `snmp_enum`, `ssh_enum`, `ldap_enum`, `mysql_enum`, `nfs_enum`, `redis_enum`, `mongodb_enum`, `smtp_enum`, `mssql_enum`, `rdp_enum`, `rpc_enum`); attack (`sqli_test`, `cmd_injection_test`, `exploit_check`, `exploit_run`, `credential_validation`, `bruteforce`, `kerberoast`); post (`rce_command`, `post_recon`, `local_privesc_check`, `reverse_shell`, `post_session`, `local_exploit`, `lateral_exec`, `pass_the_hash`, `dcsync`); and `persistence` (blocked). Add more by extending `aiszx/offensive/models.py` and adding an adapter.
+- **Brute force is opt-in and case-specific.** `bruteforce` (hydra, ftp/ssh/smb/mysql) requires `offensive.allow_bruteforce` plus a `bruteforce_wordlist`, and the approver shows a lockout/DoS disclaimer and asks for a second confirmation. It tries only `bruteforce_users`, not a username spray.
+- **Web form testing is SQLi/CMDi only.** `http_probe` extracts `<form>`s and same-host links (bounded: 10 forms, 20 links, 10 link probes per cycle), but XSS, LFI/RFI, SSRF, SSTI, file-upload and JS-rendered (SPA) content are not covered.
+- **Privilege escalation is enumerated, not executed.** `local_privesc_check` lists SUID/sudo/kernel/capability candidates; actually exploiting them still needs a specific `local_exploit` module and session.
+- **`credential_validation` covers SMB/LDAP/WinRM/SSH/MSSQL/FTP/MySQL** via netexec/curl/mysql; other protocols (PostgreSQL, Oracle, …) are not implemented.
+- **Objectives `ad`/`credentials`/`custom` do not filter the planner yet** — only `web` narrows the proposal set; the rest behave like `full`.
 - **No automatic retry** of failed intents yet: `OffensiveStore.requeue_failed` exists but the runner does not drive it.
 - **No finding-verification gate yet**: adapter facts and assets are recorded in the exploration graph, but turning them into confirmed findings is a later step.
 - **Intents execute up to `offensive.budget.max_concurrent_workers` at once**, but the tool execution stays off the database; results are recorded by a single writer.

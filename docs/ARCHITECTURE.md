@@ -1168,12 +1168,12 @@ A separate, bounded, goal-driven offensive capability (Milestone 12). It deliber
 
 - **Task** (`offensive_tasks`): a goal + objective (`web|full|credentials|ad|custom`), mode (`assisted|semi_auto|auto`), phase, and an action budget. Status: `created → running → waiting_approval / completed / failed / budget_exhausted / stopped`.
 - **Intent** (`offensive_intents`): a validated, typed action (type, target, payload, risk, phase) with lifecycle `proposed → pending_approval / approved → running → completed / failed / denied / cancelled / superseded`. A fingerprint (type + target + payload) deduplicates repeat proposals.
-- **Intent types** (`INTENT_TYPES`): `http_probe`, `content_discovery`, `vuln_scan`, `sqli_test`, `cmd_injection_test`, `exploit_check`, `exploit_run`, `rce_command`, `post_recon`, `local_privesc_check`, `credential_validation`, `lateral_exec`, `kerberoast`, `pass_the_hash`, `dcsync` (and `persistence`, blocked). Each declares its phase, risk and `enabled_setting`.
+- **Intent types** (`INTENT_TYPES`): recon (`port_scan`, `http_probe`); enumeration (`content_discovery`, `vuln_scan`, `service_enum`, plus per-service `ftp/smb/snmp/ssh/ldap/mysql/nfs/redis/mongodb/smtp/mssql/rdp/rpc_enum`); attack (`sqli_test`, `cmd_injection_test`, `exploit_check`, `exploit_run`, `credential_validation`, `bruteforce`, `kerberoast`); post (`rce_command`, `post_recon`, `local_privesc_check`, `reverse_shell`, `post_session`, `local_exploit`, `lateral_exec`, `pass_the_hash`, `dcsync`); and `persistence` (blocked). Each declares its phase, risk and `enabled_setting`.
 - **Exploration graph** (`offensive_exploration_nodes` / `_edges`): `goal → intent → fact / asset / finding` edges (`plans`, `anchors`, `requires`, `produces`, `supports`).
 
 ### 24.2 Planner (`aiszx/offensive/planner.py`)
 
-Deterministic per-phase planning. It never guesses credentials or invents targets: it only proposes actions whose preconditions exist in the graph. An optional LLM planner (not implemented) would feed the same validator.
+Deterministic per-phase planning. Recon maps the surface (`port_scan` + `http_probe`, which also extracts same-host links and `<form>`s); enum proposes per-service detect intents from the discovered ports and feeds any forms to sqlmap/commix. It never guesses credentials or invents targets: it only proposes actions whose preconditions exist in the graph. An optional LLM planner (not implemented) would feed the same validator.
 
 ### 24.3 Validator (`aiszx/offensive/validator.py`)
 

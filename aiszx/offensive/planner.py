@@ -371,42 +371,6 @@ class Planner:
         return "&".join(f"{f.get('name', '')}={i + 1}" for i, f in enumerate(form.get("fields", [])) if f.get("name"))
 
     # -- helpers -------------------------------------------------------------
-    @staticmethod
-    def _urls(assets: dict[str, list[Asset]]) -> list[str]:
-        seen: list[str] = []
-        for asset in assets.get("endpoint", []):
-            url = asset.value.get("url") or (asset.key if asset.key.startswith("http") else None)
-            if url and url not in seen:
-                seen.append(url)
-        for asset in assets.get("vulnerability", []):
-            url = asset.value.get("url")
-            if url and url not in seen:
-                seen.append(url)
-        return seen
-
-    @staticmethod
-    def _is_interesting_url(assets: dict[str, list[Asset]], url: str) -> bool:
-        for asset in assets.get("endpoint", []):
-            if asset.value.get("url") == url:
-                status = asset.value.get("status")
-                ctype = (asset.value.get("content_type") or "").lower()
-                return status in (200, 201, 204, 301, 302, 307, 308, 401, 403) and (
-                    not ctype or any(t in ctype for t in ("html", "text", "json", "xml", "javascript")))
-        return False
-
-    @staticmethod
-    def _parameterised_urls(assets: dict[str, list[Asset]]) -> list[str]:
-        seen = []
-        for asset in assets.get("endpoint", []):
-            url = asset.value.get("url") or ""
-            if url and parse_qsl(urlparse(url).query, keep_blank_values=True) and url not in seen:
-                seen.append(url)
-        for asset in assets.get("parameter", []):
-            url = asset.value.get("url")
-            if url and url not in seen:
-                seen.append(url)
-        return seen
-
     def _module_for(self, vuln: Asset) -> str | None:
         cve = (vuln.value.get("cve") or "").upper()
         if cve and cve in self.config.exploit_modules:

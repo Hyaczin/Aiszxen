@@ -52,13 +52,19 @@ python3 pentest.py -e htb-labs offensive continue OT-<id>
 | `offensive stop TASK` | request a stop at the next safe point |
 | `offensive list [--json]` | list tasks |
 
-**Objectives** (`--objective`): `web`, `full`, `credentials`, `ad`, `custom`. The objective narrows what the planner proposes; `web` is the default and covers probing, content discovery, vulnerability scanning, SQL-injection checks and exploitation checks.
+**Objectives** (`--objective`): `web`, `full`, `credentials`, `ad`, `custom`. The objective narrows what the planner proposes; `full` is the default (end-to-end blackbox). `web` restricts to probing, content discovery, vulnerability scanning, SQL-injection checks and exploitation checks.
 
 **Phases**: `recon` → `enum` → `attack` → `validation` → `post` → `reporting`. Each phase plans only from what earlier phases discovered.
 
 **Active Directory.** With `--objective ad` (or `full`) and a validated domain account, the planner chains typical AD steps: `kerberoast` (GetUserSPNs), `dcsync` (secretsdump, for admin accounts) and, once an NTLM hash is replicated, `pass_the_hash` (netexec `-H`). These are all disabled by default and approval-gated — enable them with the `offensive.allow_kerberoasting` / `allow_pass_the_hash` / `allow_dcsync` switches.
 
-**Web exploitation.** With `--objective web` (the default), the planner covers probing, content discovery, vulnerability scanning, SQL-injection (`sqli_test`) and command-injection (`cmd_injection_test`) testing, and exploitation checks. A confirmed SQLi/CMDi finding leads to `rce_command`, which runs one allow-listed read-only command (`id`) through sqlmap/commix (or a webshell) to establish a foothold — disabled by default and approval-gated via `offensive.allow_post_exploitation`.
+**Web exploitation.** With `--objective web`, the planner covers probing, content discovery, vulnerability scanning, SQL-injection (`sqli_test`) and command-injection (`cmd_injection_test`) testing, and exploitation checks. A confirmed SQLi/CMDi finding leads to `rce_command`, which runs one allow-listed read-only command (`id`) through sqlmap/commix (or a webshell) to establish a foothold — disabled by default and approval-gated via `offensive.allow_post_exploitation`.
+
+**Reconnaissance & service enumeration.** In `recon`, the planner maps the full TCP surface with `port_scan` (nmap `-p- -sV`) and probes web roots with `http_probe`, which also extracts same-host links and `<form>`s. In `enum`, each discovered service gets a detect intent — `ftp_enum`/`smb_enum`/`snmp_enum` plus `service_enum` (nmap default scripts) and `ssh_enum`/`ldap_enum`/`mysql_enum`/`nfs_enum`/`redis_enum`/`mongodb_enum`/`smtp_enum`/`mssql_enum`/`rdp_enum`/`rpc_enum` (nmap NSE). Any form found is tested with sqlmap/commix.
+
+**Credential harvesting and reuse.** `ftp_enum`/`smb_enum` download anonymous files, and every enumeration adapter scans output for `user=… password=…` patterns; discovered credentials become candidate assets and are validated against each open service (`credential_validation` over SMB/LDAP/WinRM/SSH/MSSQL/FTP/MySQL). A valid credential then drives `lateral_exec`/`kerberoast`/`dcsync`/`pass_the_hash`.
+
+**Brute force (opt-in).** With `offensive.allow_bruteforce: true` and a `bruteforce_wordlist`, the planner proposes hydra `bruteforce` against open ftp/ssh/smb/mysql services for the `bruteforce_users`. It is intrusive, prints a lockout/DoS disclaimer, and asks for a second confirmation before running.
 
 **Post-exploitation.** A confirmed foothold (from `rce_command`) leads to `post_recon`, which runs a bounded batch of read-only enumeration commands (`id`, `uname`, `cat /etc/passwd`, `sudo -l`, `ip addr`, `ps aux`) through the foothold and records the results as a system asset and evidence. It is disabled by default and approval-gated via `offensive.allow_post_exploitation`.
 
