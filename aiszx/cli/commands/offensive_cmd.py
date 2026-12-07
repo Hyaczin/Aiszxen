@@ -77,7 +77,7 @@ def _approver(ctx: AppContext):
         return confirm("Approve now?", assume_yes=False)
 
     human_cb = human if sys.stdin.isatty() else None
-    llm_cfg = ctx.app.config.offensive.llm
+    llm_cfg = ctx.config.offensive.llm
     if not (llm_cfg.enabled and llm_cfg.approval_enabled):
         return human_cb
 
