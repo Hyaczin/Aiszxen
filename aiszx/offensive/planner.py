@@ -22,6 +22,22 @@ class Plan:
     notes: list[str]
 
 
+_SERVICE_INTENT = {
+    21: "ftp_enum", 445: "smb_enum", 139: "smb_enum", 161: "snmp_enum",
+    22: "ssh_enum", 389: "ldap_enum", 636: "ldap_enum", 3306: "mysql_enum",
+    2049: "nfs_enum", 6379: "redis_enum", 27017: "mongodb_enum", 27018: "mongodb_enum",
+    25: "smtp_enum", 1433: "mssql_enum", 3389: "rdp_enum", 111: "rpc_enum",
+}
+_SERVICE_INTENT_BY_NAME = {
+    "ftp": "ftp_enum", "smb": "smb_enum", "microsoft-ds": "smb_enum", "netbios-ssn": "smb_enum",
+    "samba": "smb_enum", "snmp": "snmp_enum", "ssh": "ssh_enum", "ldap": "ldap_enum",
+    "ldaps": "ldap_enum", "mysql": "mysql_enum", "mariadb": "mysql_enum", "nfs": "nfs_enum",
+    "redis": "redis_enum", "mongodb": "mongodb_enum", "mongod": "mongodb_enum",
+    "smtp": "smtp_enum", "mssql": "mssql_enum", "ms-sql-s": "mssql_enum", "ms-sql-m": "mssql_enum",
+    "rdp": "rdp_enum", "ms-wbt-server": "rdp_enum", "rpcbind": "rpc_enum", "sunrpc": "rpc_enum",
+}
+
+
 class Planner:
     def __init__(self, config: OffensiveConfig, *, wordlist: str | None = None) -> None:
         self.config = config
@@ -84,20 +100,16 @@ class Planner:
         for svc in assets.get("service", []):
             port = svc.value.get("port")
             name = (svc.value.get("service") or "").lower()
+            etype = _SERVICE_INTENT.get(port) or _SERVICE_INTENT_BY_NAME.get(name)
+            if not etype:
+                continue
             host = svc.value.get("host") or task.pinned_address or task.target_name
             anchor = [self._anchor(svc)]
-            if port == 21 or name == "ftp":
-                candidates.append(IntentCandidate(
-                    type="ftp_enum", target=f"{host}:{port}", payload={}, confidence="medium",
-                    rationale=f"Check {host}:{port} for anonymous FTP access.", anchors=anchor))
-            elif port == 445 or name in ("smb", "microsoft-ds", "netbios-ssn", "samba"):
-                candidates.append(IntentCandidate(
-                    type="smb_enum", target=host, payload={}, confidence="medium",
-                    rationale=f"List SMB shares on {host}:{port} anonymously.", anchors=anchor))
-            elif port == 161 or name == "snmp":
-                candidates.append(IntentCandidate(
-                    type="snmp_enum", target=f"{host}:{port}", payload={}, confidence="medium",
-                    rationale=f"Walk the public SNMP community on {host}:{port}.", anchors=anchor))
+            candidates.append(IntentCandidate(
+                type=etype, target=f"{host}:{port}", payload={}, confidence="medium",
+                rationale=f"Enumerate {name or etype.replace('_enum', '')} on {host}:{port}.",
+                anchors=anchor,
+            ))
         ports = sorted({svc.value.get("port") for svc in assets.get("service", []) if svc.value.get("port")})
         if ports:
             host = task.pinned_address or task.target_name

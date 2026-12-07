@@ -35,6 +35,16 @@ def execute(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         "smb_enum": smb_enum,
         "snmp_enum": snmp_enum,
         "service_enum": service_enum,
+        "ssh_enum": _service_nse_enum,
+        "ldap_enum": _service_nse_enum,
+        "mysql_enum": _service_nse_enum,
+        "nfs_enum": _service_nse_enum,
+        "redis_enum": _service_nse_enum,
+        "mongodb_enum": _service_nse_enum,
+        "smtp_enum": _service_nse_enum,
+        "mssql_enum": _service_nse_enum,
+        "rdp_enum": _service_nse_enum,
+        "rpc_enum": _service_nse_enum,
         "content_discovery": content_discovery,
         "vuln_scan": vuln_scan,
         "sqli_test": sqli_test,
@@ -303,6 +313,53 @@ def service_enum(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         f", {len(harvested)} credential candidate(s)" if harvested else "")
     result.artifacts = {"findings": n_findings, "credentials": len(harvested), "results": xml.name}
     result.sensitive = bool(harvested)
+    return result
+
+
+_NSE_ENUM_SCRIPTS = {
+    "ssh_enum": ["ssh-auth-methods", "ssh2-enum-algos"],
+    "ldap_enum": ["ldap-rootdse", "ldap-search"],
+    "mysql_enum": ["mysql-empty-password", "mysql-info"],
+    "nfs_enum": ["nfs-showmount", "nfs-ls"],
+    "redis_enum": ["redis-info"],
+    "mongodb_enum": ["mongodb-info"],
+    "smtp_enum": ["smtp-enum-users"],
+    "mssql_enum": ["ms-sql-empty-password", "ms-sql-info"],
+    "rdp_enum": ["rdp-ntlm-info"],
+    "rpc_enum": ["rpcinfo"],
+}
+
+
+def _service_nse_enum(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    label = intent.type
+    scripts = _NSE_ENUM_SCRIPTS.get(label)
+    if not scripts:
+        raise IntentError(f"no NSE scripts for {label!r}")
+    host = _bare_host(intent.target)
+    port = _port_of(intent.target)
+    out = ctx.artifact_dir(intent)
+    xml = out / f"{label}.xml"
+    argv = ["-Pn", "-sV", "--script", ",".join(scripts), "-p", str(port),
+            "-oX", str(xml), "-oN", str(out / f"{label}.txt"), host]
+    cmd = Command(label=label, tool="nmap", argv=argv, targets=[host],
+                  timeout=ctx.app.config.offensive.timeouts.get(label, 180))
+    result = ctx.run(cmd, out_dir=out)
+    if not result.succeeded:
+        return result
+    run = parse_nmap_xml_file(xml)
+    chunks = []
+    for h in run.hosts:
+        for p in h.ports:
+            for sid, text in p.scripts.items():
+                chunks.append(f"[{sid}]\n{text}")
+    combined = "\n".join(chunks)
+    value = {"type": label, "host": host, "port": port, "output": _clip(combined, 4000)}
+    result.assets.append(AssetCandidate("finding", f"nse:{host}:{port}:{label}", value))
+    result.facts.append(IntentFact(f"{label}.result", value, label))
+    result.summary = f"{label} on {host}:{port}: {len(chunks)} script result(s)"
+    result.artifacts = {"results": xml.name}
+    if not chunks:
+        result.limitations.append("the script returned no output (service may not respond to the probe)")
     return result
 
 
@@ -1013,6 +1070,19 @@ def _bare_host(value: str) -> str:
         if port.isdigit():
             return host
     return value
+
+
+def _port_of(target: str) -> int | None:
+    if target.startswith("["):
+        end = target.find("]")
+        rest = target[end + 1:] if end >= 0 else ""
+        port = rest[1:] if rest.startswith(":") else ""
+        return int(port) if port.isdigit() else None
+    if target.count(":") == 1:
+        _, port = target.rsplit(":", 1)
+        if port.isdigit():
+            return int(port)
+    return None
 
 
 _CRED_RE = re.compile(

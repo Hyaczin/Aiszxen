@@ -74,6 +74,16 @@ offensive:
     - smb_enum
     - snmp_enum
     - service_enum
+    - ssh_enum
+    - ldap_enum
+    - mysql_enum
+    - nfs_enum
+    - redis_enum
+    - mongodb_enum
+    - smtp_enum
+    - mssql_enum
+    - rdp_enum
+    - rpc_enum
     - bruteforce
   blocked_intent_types: [persistence]
   approvals:

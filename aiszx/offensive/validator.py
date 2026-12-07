@@ -27,6 +27,8 @@ from aiszx.offensive.models import (
 BLOCKED_METADATA_HOSTS = {"169.254.169.254", "metadata.google.internal", "metadata", "instance-data"}
 SAFE_MODULES = "exploit_check/exploit_run module must be one of offensive.exploit_modules values"
 ALLOWED_PROTOCOLS = ("smb", "ldap", "winrm", "ssh", "ftp", "mssql", "mysql")
+NSE_ENUM_TYPES = ("ssh_enum", "ldap_enum", "mysql_enum", "nfs_enum", "redis_enum",
+                  "mongodb_enum", "smtp_enum", "mssql_enum", "rdp_enum", "rpc_enum")
 ALLOWED_MSF_OPTIONS = {
     "RHOSTS", "RPORT", "RPORT", "TARGETURI", "URI", "SSL", "VHOST", "DOMAIN", "USERNAME", "PASSWORD",
     "SMBUser", "SMBPass", "SMBDomain", "CMD", "LHOST", "LPORT", "PAYLOAD", "TARGET",
@@ -125,7 +127,7 @@ class IntentValidator:
                            "kerberoast", "pass_the_hash", "dcsync",
                            "reverse_shell", "post_session", "local_exploit",
                            "port_scan", "ftp_enum", "smb_enum", "snmp_enum", "service_enum",
-                           "bruteforce"):
+                           "bruteforce", *NSE_ENUM_TYPES):
             return self._hostport(raw)
         raise IntentRejected(f"no target validator for {intent_type}")
 
@@ -230,6 +232,9 @@ class IntentValidator:
             self._keys(payload, set())
             return {}
         if intent_type in ("port_scan", "ftp_enum", "smb_enum", "snmp_enum"):
+            self._keys(payload, set())
+            return {}
+        if intent_type in NSE_ENUM_TYPES:
             self._keys(payload, set())
             return {}
         if intent_type == "service_enum":

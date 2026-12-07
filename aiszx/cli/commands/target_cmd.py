@@ -35,6 +35,10 @@ def register(sub: argparse._SubParsersAction, common: argparse.ArgumentParser) -
     sh.add_argument("--json", action="store_true")
     sh.set_defaults(handler=cmd_show)
 
+    rf = tsub.add_parser("refresh", parents=[common], help="re-resolve a hostname target's IP (e.g. after an HTB/THM box re-leases)")
+    rf.add_argument("target")
+    rf.set_defaults(handler=cmd_refresh)
+
     rm = tsub.add_parser("remove", parents=[common], help="archive a target (default) or permanently purge it",
                          description="Archiving hides the target but keeps its workspace and history; "
                                      "`target add` reactivates it. --purge deletes the workspace and all records.")
@@ -115,6 +119,25 @@ def cmd_show(ctx: AppContext, args: argparse.Namespace) -> int:
                     ("ADDRESS", "SOURCE", "SCOPE", "FIRST SEEN", "LAST SEEN"), indent="    "))
     print("  scope:")
     print(format_decision(decision, indent="    "))
+    return 0
+
+
+def cmd_refresh(ctx: AppContext, args: argparse.Namespace) -> int:
+    manager = ctx.targets()
+    eng = ctx.engagements().get(engagement_slug(ctx, args))
+    t = manager.get(eng, args.target)
+    if t.kind != "hostname":
+        print(f"{t.canonical} is an IP target; IPs do not change via DNS. "
+              f"Register the new box IP with `target add <new-ip>` instead.")
+        return 0
+    before = set(t.current_addresses)
+    result = manager.add(eng.slug, t.canonical, resolve=True)
+    after = set(result.target.current_addresses)
+    print(f"Refreshed {t.canonical}")
+    print(f"  before: {', '.join(sorted(before)) or '(not resolved)'}")
+    print(f"  after : {', '.join(sorted(after)) or '(not resolved)'}")
+    if before and before != after:
+        print("  address changed — re-run your recon/offensive commands to use the new address")
     return 0
 
 
