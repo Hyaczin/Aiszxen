@@ -703,7 +703,16 @@ def _wordlist(ctx: ToolContext) -> Path:
     configured = ctx.app.config.offensive.wordlist
     if configured:
         return Path(configured).expanduser()
-    return paths.SHIPPED_CONFIG_DIR / "wordlists" / "common.txt"
+    candidates = [
+        Path("/usr/share/seclists/Discovery/Web-Content/common.txt"),
+        Path("/usr/share/wordlists/dirb/common.txt"),
+        Path("/usr/share/wordlists/dirbuster/directory-list-2.3-small.txt"),
+        paths.SHIPPED_CONFIG_DIR / "wordlists" / "common.txt",
+    ]
+    for path in candidates:
+        if path.is_file():
+            return path
+    return candidates[-1]
 
 
 def _int(value) -> int | None:

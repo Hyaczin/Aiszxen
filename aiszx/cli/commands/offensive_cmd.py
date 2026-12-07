@@ -156,6 +156,11 @@ def _print_status(task, store: OffensiveStore) -> None:
     if intents:
         rows = [(i.id, i.type, i.target, i.state, i.risk) for i in intents]
         print(table(rows, ("INTENT", "TYPE", "TARGET", "STATE", "RISK"), indent="  "))
+    vulns = [a for a in store.assets(task.id) if a.kind == "vulnerability"]
+    if vulns:
+        rows = [(a.value.get("template") or "", a.value.get("severity") or "",
+                 a.value.get("cve") or "", a.value.get("url") or "") for a in vulns]
+        print(table(rows, ("VULN (template)", "SEVERITY", "CVE", "URL"), indent="  "))
 
 
 def _task_dict(task, store: OffensiveStore) -> dict:
@@ -168,5 +173,10 @@ def _task_dict(task, store: OffensiveStore) -> dict:
             "id": i.id, "type": i.type, "target": i.target, "risk": i.risk, "phase": i.phase,
             "state": i.state, "confidence": i.confidence, "rationale": i.rationale,
         } for i in intents],
+        "vulnerabilities": [
+            {"template": a.value.get("template"), "severity": a.value.get("severity"),
+             "cve": a.value.get("cve"), "url": a.value.get("url"), "name": a.value.get("name")}
+            for a in store.assets(task.id) if a.kind == "vulnerability"
+        ],
     }
 
