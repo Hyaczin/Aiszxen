@@ -17,7 +17,31 @@ import urllib.request
 from typing import Any
 
 from aiszx.core.errors import AiszxError
-from aiszx.offensive.models import INTENT_TYPES, Asset, IntentCandidate, Task
+from aiszx.offensive.models import INTENT_TYPES, Asset, Intent, IntentCandidate, Task
+
+
+def _chat(config: Any, system: str, user: str, *, max_tokens: int = 1000) -> str:
+    url = config.base_url.rstrip("/") + "/chat/completions"
+    body = {
+        "model": config.model,
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        "temperature": 0.2,
+        "max_tokens": max_tokens,
+    }
+    headers = {"Content-Type": "application/json"}
+    key = os.environ.get("OPENAI_API_KEY")
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=config.timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except (OSError, ValueError) as exc:
+        raise LlmProposeError(f"LLM endpoint call failed: {exc}") from exc
+    try:
+        return data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise LlmProposeError("LLM response was missing choices[0].message.content") from exc
 
 
 class LlmProposeError(AiszxError):
@@ -53,30 +77,8 @@ class LlmProposer:
         )
 
     def _call(self, prompt: str) -> str:
-        url = self.config.base_url.rstrip("/") + "/chat/completions"
-        body = {
-            "model": self.config.model,
-            "messages": [
-                {"role": "system", "content": "You are a cautious, scope-respecting penetration-test planner. Output only JSON."},
-                {"role": "user", "content": prompt},
-            ],
-            "temperature": 0.2,
-            "max_tokens": 1000,
-        }
-        headers = {"Content-Type": "application/json"}
-        key = os.environ.get("OPENAI_API_KEY")
-        if key:
-            headers["Authorization"] = f"Bearer {key}"
-        req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=self.config.timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-        except (OSError, ValueError) as exc:
-            raise LlmProposeError(f"LLM endpoint call failed: {exc}") from exc
-        try:
-            return data["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, TypeError) as exc:
-            raise LlmProposeError("LLM response was missing choices[0].message.content") from exc
+        system = "You are a cautious, scope-respecting penetration-test planner. Output only JSON."
+        return _chat(self.config, system, prompt)
 
     def _parse(self, text: str) -> list[IntentCandidate]:
         m = re.search(r"\[.*\]", text, re.S)
@@ -106,3 +108,27 @@ class LlmProposer:
                 rationale=str(item.get("rationale", ""))[:1000], source="llm",
             ))
         return out
+
+
+class LlmApprover:
+    """Bounded LLM approval gate. Approves only in-scope, non-destructive, rationale-backed actions."""
+
+    def __init__(self, config: Any) -> None:
+        self.config = config
+
+    def approve(self, intent: Intent) -> bool:
+        system = ("You are the approval gate of an authorised penetration-testing tool. "
+                  "Approve only actions that are in scope, non-destructive, and supported by the "
+                  "rationale. Reply with exactly APPROVE or DENY, optionally followed by a short reason.")
+        user = (
+            f"Action: {intent.type}\nTarget: {intent.target}\nRisk: {intent.risk}\n"
+            f"Payload: {json.dumps(intent.payload, sort_keys=True, default=str)}\n"
+            f"Rationale: {intent.rationale}\n\nDecide APPROVE or DENY."
+        )
+        reply = _chat(self.config, system, user, max_tokens=200)
+        return self._decide(reply)
+
+    @staticmethod
+    def _decide(reply: str) -> bool:
+        first = reply.strip().splitlines()[0].upper() if reply.strip() else "DENY"
+        return first.startswith("APPROVE")

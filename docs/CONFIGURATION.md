@@ -74,4 +74,7 @@ The goal-driven offensive subsystem is configured under the `offensive:` key in 
 | `offensive.exploit_modules` | CVE→module map | which Metasploit modules the planner may propose |
 | `offensive.lhost` / `offensive.lport` | `null` / `4444` | reverse-shell listener address/port (`lhost` must be set to enable `reverse_shell`) |
 | `offensive.msfrpc.*` | `127.0.0.1:55553` | msfrpcd address, user and password for persistent sessions |
+| `offensive.llm.enabled` / `model` / `base_url` | see file | optional LLM intent proposer (any OpenAI-compatible endpoint) |
+| `offensive.llm.approval_enabled` | `false` | let the LLM approve intents at/below `approval_risk_ceiling` (intrusive/destructive always stay human) |
+| `offensive.llm.approval_risk_ceiling` | `active_noisy` | highest risk the LLM approver may decide (`passive` / `active_safe` / `active_noisy`) |
 

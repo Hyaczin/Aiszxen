@@ -64,8 +64,8 @@ def register(sub: argparse._SubParsersAction, common: argparse.ArgumentParser) -
     ls.set_defaults(handler=cmd_list)
 
 
-def _approver():
-    def approve(intent) -> bool:
+def _approver(ctx: AppContext):
+    def human(intent) -> bool:
         print(f"\nApproval required: {intent.type} on {intent.target} (risk: {intent.risk})")
         print(f"  rationale: {intent.rationale}")
         if intent.type == "bruteforce":
@@ -76,11 +76,30 @@ def _approver():
             return confirm("Confirm a second time?", assume_yes=False)
         return confirm("Approve now?", assume_yes=False)
 
-    return approve if sys.stdin.isatty() else None
+    human_cb = human if sys.stdin.isatty() else None
+    llm_cfg = ctx.app.config.offensive.llm
+    if not (llm_cfg.enabled and llm_cfg.approval_enabled):
+        return human_cb
+
+    from aiszx.offensive.llm import LlmApprover
+    from aiszx.offensive.models import RISK_ORDER
+
+    llm = LlmApprover(llm_cfg)
+    ceiling = llm_cfg.approval_risk_ceiling
+
+    def approve(intent) -> bool:
+        if intent.risk in ("intrusive", "destructive") or RISK_ORDER.index(intent.risk) > RISK_ORDER.index(ceiling):
+            return human_cb(intent) if human_cb else False
+        print(f"\n[llm-approval] {intent.type} on {intent.target} (risk: {intent.risk})")
+        decision = llm.approve(intent)
+        print(f"  -> {'approved' if decision else 'denied'}")
+        return decision
+
+    return approve
 
 
 def cmd_run(ctx: AppContext, args: argparse.Namespace) -> int:
-    runner = OffensiveRunner(ctx, approve=_approver(), progress=print)
+    runner = OffensiveRunner(ctx, approve=_approver(ctx), progress=print)
     task = runner.create_task(engagement_slug(ctx, args), args.target, goal=args.goal,
                               objective=args.objective, mode=args.mode)
     print(f"Offensive task {task.id} for {task.target_name} "
@@ -89,7 +108,7 @@ def cmd_run(ctx: AppContext, args: argparse.Namespace) -> int:
 
 
 def cmd_continue(ctx: AppContext, args: argparse.Namespace) -> int:
-    runner = OffensiveRunner(ctx, approve=_approver(), progress=print)
+    runner = OffensiveRunner(ctx, approve=_approver(ctx), progress=print)
     return _finish(runner.run(args.task), ctx)
 
 

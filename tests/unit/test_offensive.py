@@ -56,7 +56,7 @@ def _config(**overrides) -> OffensiveConfig:
         lhost=None,
         lport=4444,
         msfrpc=OffensiveMsfrpcConfig("127.0.0.1", 55553, "msf", "aiszxen", 30),
-        llm=OffensiveLlmConfig(False, "", "https://api.openai.com/v1", 30, 3),
+        llm=OffensiveLlmConfig(False, "", "https://api.openai.com/v1", 30, 3, False, "active_noisy"),
     )
     base.update(overrides)
     return OffensiveConfig(**base)
@@ -331,6 +331,13 @@ def test_llm_parse_json_candidates():
             '"rationale": "r", "confidence": "high"}]\n```')
     cands = p._parse(text)
     assert len(cands) == 1 and cands[0].type == "http_probe" and cands[0].source == "llm"
+
+
+def test_llm_approver_decide():
+    from aiszx.offensive.llm import LlmApprover
+    assert LlmApprover._decide("APPROVE — in scope and benign") is True
+    assert LlmApprover._decide("DENY — out of scope") is False
+    assert LlmApprover._decide("") is False
 
 
 def test_findings_gate_promotes_confirmed_assets():

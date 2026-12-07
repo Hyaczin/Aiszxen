@@ -134,6 +134,8 @@ offensive:
     base_url: https://api.openai.com/v1
     timeout: 30
     max_proposals: 3
+    approval_enabled: false          # let the LLM auto-approve intents at/below approval_risk_ceiling (intrusive/destructive always stay human)
+    approval_risk_ceiling: active_noisy
 
 workspace:
   dir_mode: "0750"

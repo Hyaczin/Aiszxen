@@ -135,6 +135,8 @@ FRAMEWORK_SCHEMA: dict[str, Any] = {
             "base_url": str,
             "timeout": int,
             "max_proposals": int,
+            "approval_enabled": bool,
+            "approval_risk_ceiling": str,
         },
     },
 }
@@ -262,6 +264,8 @@ class OffensiveLlmConfig:
     base_url: str
     timeout: int
     max_proposals: int
+    approval_enabled: bool
+    approval_risk_ceiling: str
 
 
 @dataclass(frozen=True)
@@ -403,6 +407,8 @@ def _build(merged: dict[str, Any], *, data_dir: Path, user_config_dir: Path, sou
         unknown = set(off["approvals"][name]) - risks
         if unknown:
             raise ConfigError(f"offensive.approvals.{name}: unknown risk(s): {', '.join(sorted(unknown))}")
+    if off["llm"]["approval_risk_ceiling"] not in ("passive", "active_safe", "active_noisy"):
+        raise ConfigError("offensive.llm.approval_risk_ceiling must be passive, active_safe or active_noisy")
     if off["allowed_intent_types"] and set(off["blocked_intent_types"]) - set(off["allowed_intent_types"]):
         raise ConfigError("offensive.blocked_intent_types must also appear in allowed_intent_types")
     if off["allow_bruteforce"] and not off["bruteforce_wordlist"]:
