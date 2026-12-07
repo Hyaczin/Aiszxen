@@ -104,25 +104,7 @@ def http_probe(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     return result
 
 
-def content_discovery(intent: Intent, ctx: ToolContext) -> ToolOutcome:
-    url = intent.target
-    out = ctx.artifact_dir(intent)
-    wordlist = _wordlist(ctx)
-    if not wordlist.is_file():
-        return ToolOutcome(status="failed", summary=f"wordlist not found: {wordlist}",
-                           error=f"set offensive.wordlist or create {wordlist}", limitations=["no content discovery ran"])
-    results = out / "gobuster.txt"
-    cmd = Command(
-        label="content_discovery", tool="gobuster",
-        argv=["dir", "-u", url, "-w", str(wordlist), "-q", "-k", "--no-error", "-t", "10",
-              "--timeout", "10s", "-o", str(results)],
-        targets=[urlparse(url).hostname or url],
-        timeout=ctx.app.config.offensive.timeouts.get("content_discovery", 600),
-    )
-    result = ctx.run(cmd, out_dir=out)
-    if not result.succeeded:
-        return result
-    text = ctx.read_text(results, 1_000_000)
+def _parse_gobuster(text: str) -> list[dict]:
     found = []
     for line in text.splitlines():
         m = re.match(r"^\s*(/\S*)\s+\(Status:\s*(\d{3})\)(?:\s+\[Size:\s*(\d+)\])?", line)
@@ -130,15 +112,51 @@ def content_discovery(intent: Intent, ctx: ToolContext) -> ToolOutcome:
             continue
         path, status, size = m.group(1), int(m.group(2)), _int(m.group(3))
         found.append({"path": path, "status": status, "size": size})
-        full = url.rstrip("/") + path
-        result.assets.append(AssetCandidate("endpoint", full, {
-            "url": full, "status": status, "size": size, "source": "content_discovery"}))
-    result.summary = f"content discovery on {url}: {len(found)} path(s) returned a response"
-    result.facts.append(IntentFact("web.paths", {"url": url, "paths": found[:500], "count": len(found)}, "content_discovery"))
+    return found
+
+
+def content_discovery(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    url = intent.target
+    out = ctx.artifact_dir(intent)
+    wordlists = _wordlists(ctx)
+    if not wordlists:
+        return ToolOutcome(status="failed", summary="no content-discovery wordlist found",
+                           error="set offensive.wordlist or install a wordlist (dirb/seclists)",
+                           limitations=["no content discovery ran"])
+    host = urlparse(url).hostname or url
+    per_run = min(ctx.app.config.offensive.timeouts.get("content_discovery", 600), 180)
+    found: list[dict] = []
+    used = None
+    outcome = ToolOutcome(status="ok")
+    for index, wordlist in enumerate(wordlists, 1):
+        results = out / f"gobuster-{index}.txt"
+        cmd = Command(label="content_discovery", tool="gobuster",
+                      argv=["dir", "-u", url, "-w", str(wordlist), "-q", "-k", "--no-error", "-t", "10",
+                            "--timeout", "10s", "-o", str(results)],
+                      targets=[host], timeout=per_run)
+        outcome = ctx.run(cmd, out_dir=out)
+        if not outcome.succeeded:
+            continue
+        parsed = _parse_gobuster(ctx.read_text(results, 1_000_000))
+        found.extend(parsed)
+        if parsed:
+            used = wordlist.name
+            break
+    if not outcome.succeeded and not found:
+        return outcome
+    for item in found:
+        full = url.rstrip("/") + item["path"]
+        outcome.assets.append(AssetCandidate("endpoint", full, {
+            "url": full, "status": item["status"], "size": item["size"], "source": "content_discovery"}))
+    outcome.summary = (f"content discovery on {url}: {len(found)} path(s) returned a response"
+                       + (f" (wordlist {used})" if used else ""))
+    outcome.facts.append(IntentFact("web.paths",
+                                    {"url": url, "paths": found[:500], "count": len(found)}, "content_discovery"))
     if not found:
-        result.limitations.append("the bounded wordlist found no paths; this is not proof that none exist")
-    result.artifacts = {"count": len(found), "results": results.name}
-    return result
+        outcome.limitations.append("every tried wordlist found no paths; this is not proof that none exist")
+        outcome.limitations.append("tried: " + ", ".join(p.name for p in wordlists))
+    outcome.artifacts = {"count": len(found), "wordlist": used}
+    return outcome
 
 
 def vuln_scan(intent: Intent, ctx: ToolContext) -> ToolOutcome:
@@ -699,20 +717,29 @@ def _bare_host(value: str) -> str:
     return value
 
 
-def _wordlist(ctx: ToolContext) -> Path:
+def _wordlists(ctx: ToolContext) -> list[Path]:
+    """Return the content-discovery wordlists to try, smallest first.
+
+    Uses Parrot OS default locations (SecLists and /usr/share/wordlists) when present, falling
+    back to the bundled list; the caller tries them in order and stops on the first that hits.
+    """
     configured = ctx.app.config.offensive.wordlist
     if configured:
-        return Path(configured).expanduser()
+        return [Path(configured).expanduser()]
     candidates = [
-        Path("/usr/share/seclists/Discovery/Web-Content/common.txt"),
-        Path("/usr/share/wordlists/dirb/common.txt"),
-        Path("/usr/share/wordlists/dirbuster/directory-list-2.3-small.txt"),
         paths.SHIPPED_CONFIG_DIR / "wordlists" / "common.txt",
+        Path("/usr/share/wordlists/dirb/common.txt"),
+        Path("/usr/share/seclists/Discovery/Web-Content/common.txt"),
+        Path("/usr/share/seclists/Discovery/Web-Content/raft-small-words.txt"),
+        Path("/usr/share/seclists/Discovery/Web-Content/raft-medium-words.txt"),
     ]
+    out: list[Path] = []
+    seen: set[str] = set()
     for path in candidates:
-        if path.is_file():
-            return path
-    return candidates[-1]
+        if path.is_file() and str(path) not in seen:
+            seen.add(str(path))
+            out.append(path)
+    return out
 
 
 def _int(value) -> int | None:

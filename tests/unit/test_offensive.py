@@ -217,6 +217,16 @@ def test_store_session_lifecycle(services, config, db):
     assert store.active_sessions(task.id) == []
 
 
+def test_parse_gobuster():
+    from aiszx.offensive.tools.adapters import _parse_gobuster
+
+    text = "/admin (Status: 200) [Size: 123]\n/robots.txt (Status: 200)\nnot a path\n"
+    assert _parse_gobuster(text) == [
+        {"path": "/admin", "status": 200, "size": 123},
+        {"path": "/robots.txt", "status": 200, "size": None},
+    ]
+
+
 # -- planner -----------------------------------------------------------------
 
 def _task(**overrides) -> Task:
