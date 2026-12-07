@@ -69,9 +69,9 @@ class Planner:
         if task.objective == "web":
             candidates = [c for c in candidates if c.type in
                           ("port_scan", "http_probe", "content_discovery", "vuln_scan", "sqli_test",
-                           "cmd_injection_test", "xss_test", "exploit_check", "rce_command", "post_recon",
-                           "local_privesc_check", "reverse_shell", "post_session", "local_exploit",
-                           "authenticated_scan")]
+                           "cmd_injection_test", "xss_test", "ssti_test", "exploit_check", "rce_command",
+                           "post_recon", "local_privesc_check", "reverse_shell", "post_session",
+                           "local_exploit", "authenticated_scan")]
         if self._llm.enabled:
             try:
                 from aiszx.offensive.context import summarize
@@ -173,6 +173,11 @@ class Planner:
                     rationale=f"Test the query parameters of {url} for reflected cross-site scripting.",
                     anchors=anchor,
                 ))
+                candidates.append(IntentCandidate(
+                    type="ssti_test", target=url, payload={}, confidence="low",
+                    rationale=f"Test the query parameters of {url} for server-side template injection.",
+                    anchors=anchor,
+                ))
         for form in assets.get("parameter", [])[:10]:
             url = form.value.get("url")
             data = self._form_body(form.value)
@@ -192,6 +197,11 @@ class Planner:
             candidates.append(IntentCandidate(
                 type="xss_test", target=url, payload={"data": data}, confidence="low",
                 rationale=f"Test the form fields of {url} for reflected cross-site scripting.",
+                anchors=anchor,
+            ))
+            candidates.append(IntentCandidate(
+                type="ssti_test", target=url, payload={"data": data}, confidence="low",
+                rationale=f"Test the form fields of {url} for server-side template injection.",
                 anchors=anchor,
             ))
         if not candidates:

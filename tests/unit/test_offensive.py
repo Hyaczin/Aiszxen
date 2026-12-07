@@ -160,6 +160,14 @@ def test_validator_accepts_xss_test():
     assert out.risk == "active_noisy"
 
 
+def test_validator_accepts_ssti_test():
+    v = _validator()
+    candidate = IntentCandidate(type="ssti_test", target="http://app.lab.local/search?q=1",
+                                payload={"data": "q=1"}, rationale="x")
+    out = v.validate(candidate, mode="auto")
+    assert out.risk == "active_noisy"
+
+
 def test_validator_accepts_post_recon_when_enabled():
     v = _validator(_config(allow_post_exploitation=True))
     candidate = IntentCandidate(type="post_recon", target="http://app.lab.local/x",
@@ -329,7 +337,7 @@ def test_planner_enum_proposes_form_tests():
                    "fields": [{"name": "username"}, {"name": "password"}]})
     plan = Planner(_config()).plan(_task(phase="enum", objective="web"), _FakeStore([form]))
     types = [c.type for c in plan.candidates]
-    assert {"sqli_test", "cmd_injection_test", "xss_test"} <= set(types)
+    assert {"sqli_test", "cmd_injection_test", "xss_test", "ssti_test"} <= set(types)
     sqli = next(c for c in plan.candidates if c.type == "sqli_test")
     assert sqli.payload["data"] == "username=1&password=2"
 

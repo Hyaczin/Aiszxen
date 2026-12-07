@@ -51,6 +51,7 @@ def execute(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         "sqli_test": sqli_test,
         "cmd_injection_test": cmd_injection_test,
         "xss_test": xss_test,
+        "ssti_test": ssti_test,
         "exploit_check": exploit_check,
         "exploit_run": exploit_run,
         "credential_validation": credential_validation,
@@ -549,6 +550,37 @@ def xss_test(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     if not confirmed:
         result.limitations.append("no reflected XSS found; this does not prove absence of XSS")
     result.artifacts = {"reflections": len(confirmed), "results": results.name}
+    return result
+
+
+def ssti_test(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    url = intent.target
+    out = ctx.artifact_dir(intent)
+    argv = ["-u", url]
+    if intent.payload.get("data"):
+        argv += ["--data", intent.payload["data"]]
+    cmd = Command(label="ssti_test", tool="tplmap", argv=argv,
+                  targets=[urlparse(url).hostname or url],
+                  timeout=ctx.app.config.offensive.timeouts.get("ssti_test", 300))
+    result = ctx.run(cmd, out_dir=out)
+    if not result.succeeded:
+        return result
+    text = ctx.read_text(result.stdout_path, 2_000_000) + "\n" + ctx.read_text(result.stderr_path, 500_000)
+    vulnerable = bool(re.search(r"is injectable|confirmed injection|injection detected", text, re.I))
+    parameter = None
+    match = re.search(r"parameter ['\"]([^'\"]+)['\"] is injectable", text, re.I)
+    if match:
+        parameter = match.group(1)
+    if vulnerable:
+        value = {"type": "ssti", "url": url, "parameter": parameter,
+                 "severity": "high", "evidence": "tplmap confirmed a template injection"}
+        result.assets.append(AssetCandidate("vulnerability", f"ssti:{url}:{parameter or 'parameter'}", value))
+        result.facts.append(IntentFact("ssti.confirmed", value, "ssti_test"))
+        result.summary = f"template injection confirmed on {url}" + (f" parameter {parameter}" if parameter else "")
+    else:
+        result.summary = f"no template injection confirmed on {url}"
+        result.limitations.append("a bounded tplmap run cannot prove absence of SSTI")
+    result.artifacts = {"vulnerable": vulnerable, "parameter": parameter}
     return result
 
 

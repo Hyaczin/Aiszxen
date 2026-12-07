@@ -256,6 +256,11 @@ tools:
     version_cmd: [version]
     version_regex: 'v(\d+\.\d+(?:\.\d+)?)'
 
+  tplmap:
+    description: Server-side template injection testing
+    binaries: [tplmap]
+    pipx: tplmap
+
   msfconsole:
     description: Metasploit console (bounded checks and restricted exploits)
     binaries: [msfconsole]

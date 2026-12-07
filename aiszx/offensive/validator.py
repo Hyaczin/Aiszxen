@@ -121,8 +121,8 @@ class IntentValidator:
         if not raw or len(raw) > 2048 or CONTROL.search(raw):
             raise IntentRejected("target is empty, too long or contains control characters")
         if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
-                           "cmd_injection_test", "xss_test", "rce_command", "post_recon",
-                           "local_privesc_check", "authenticated_scan"):
+                           "cmd_injection_test", "xss_test", "ssti_test", "rce_command",
+                           "post_recon", "local_privesc_check", "authenticated_scan"):
             return self._url(raw)
         if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec",
                            "kerberoast", "pass_the_hash", "dcsync",
@@ -205,7 +205,7 @@ class IntentValidator:
 
     def _check_scope(self, target: str, intent_type: str) -> None:
         check = urlparse(target).hostname if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
-                                                             "cmd_injection_test", "xss_test", "rce_command",
+                                                             "cmd_injection_test", "xss_test", "ssti_test", "rce_command",
                                                              "post_recon", "local_privesc_check", "authenticated_scan") else target
         if check is None:
             raise IntentRejected("could not determine target host")
@@ -313,6 +313,15 @@ class IntentValidator:
                     raise IntentRejected("xss_test data must be a short, control-free form string")
                 if not re.fullmatch(r"[A-Za-z0-9_.%+&=;\[\]\-]{0,2048}", data):
                     raise IntentRejected("xss_test data contains unsupported characters")
+            return {"data": data} if data else {}
+        if intent_type == "ssti_test":
+            self._keys(payload, {"data"})
+            data = payload.get("data")
+            if data is not None:
+                if not isinstance(data, str) or len(data) > 2048 or CONTROL.search(data):
+                    raise IntentRejected("ssti_test data must be a short, control-free form string")
+                if not re.fullmatch(r"[A-Za-z0-9_.%+&=;\[\]\-]{0,2048}", data):
+                    raise IntentRejected("ssti_test data contains unsupported characters")
             return {"data": data} if data else {}
         if intent_type in ("exploit_check", "exploit_run"):
             allowed = {"module", "options"} | ({"payload", "command", "lhost", "lport"} if intent_type == "exploit_run" else set())
