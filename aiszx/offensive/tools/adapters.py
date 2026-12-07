@@ -179,8 +179,8 @@ def ftp_enum(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     harvested = _ftp_harvest(ctx, host, out, entries)
     for cred in harvested:
         result.assets.append(AssetCandidate(
-            "credential", f"credential:harvested:{host}:{cred['username']}",
-            {"username": cred["username"], "password": cred["password"], "host": host,
+            "credential", f"credential:harvested:{_bare_host(host)}:{cred['username']}",
+            {"username": cred["username"], "password": cred["password"], "host": _bare_host(host),
              "source": "ftp", "candidate": True, "valid": None}, sensitive=True))
     value = {"type": "ftp_anonymous", "host": host, "allowed": True, "entries": entries}
     result.assets.append(AssetCandidate("finding", f"ftp:anonymous:{host}", value))
