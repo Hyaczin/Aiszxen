@@ -59,7 +59,6 @@ def http_probe(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     out = ctx.artifact_dir(intent)
     headers = out / "headers.txt"
     body = out / "body.bin"
-    stats = out / "stats.txt"
     cmd = Command(
         label="http_probe",
         tool="curl",
@@ -79,7 +78,7 @@ def http_probe(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         return result
     header_text = ctx.read_text(headers, 256_000)
     body_text = ctx.read_text(body, 524_288)
-    raw_stats = ctx.read_text(stats, 4_096).splitlines()
+    raw_stats = ctx.read_text(result.stdout_path, 4_096).splitlines()
     status = _int(raw_stats[0]) if raw_stats else None
     content_type = (raw_stats[1] if len(raw_stats) > 1 else "").strip()
     size = _int(raw_stats[2]) if len(raw_stats) > 2 else None
