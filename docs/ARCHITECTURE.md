@@ -1173,7 +1173,7 @@ A separate, bounded, goal-driven offensive capability (Milestone 12). It deliber
 
 ### 24.2 Planner (`aiszx/offensive/planner.py`)
 
-Deterministic per-phase planning. Recon maps the surface (`port_scan` + `http_probe`, which also extracts same-host links and `<form>`s); enum proposes per-service detect intents from the discovered ports and feeds any forms to sqlmap/commix. It never guesses credentials or invents targets: it only proposes actions whose preconditions exist in the graph. An optional LLM planner (not implemented) would feed the same validator.
+Deterministic per-phase planning. Recon maps the surface (`port_scan` + `http_probe`, which also extracts same-host links and `<form>`s); enum proposes per-service detect intents from the discovered ports and feeds any forms to sqlmap/commix. It never guesses credentials or invents targets: it only proposes actions whose preconditions exist in the graph. An optional LLM proposer (`aiszx/offensive/llm.py`) may suggest additional intents; its JSON output is parsed into candidates that pass the same validator.
 
 ### 24.3 Validator (`aiszx/offensive/validator.py`)
 
@@ -1191,4 +1191,4 @@ Concurrency follows the orchestrator's pattern: worker threads run the tool (sub
 
 ### 24.6 Deviations from the research notes
 
-The design in `research/` describes a much larger agentic loop. This implementation keeps the safety-critical core (planner, validator, adapters, approvals, graph) and defers the LLM planner, the finding-verification gate and automatic retries.
+The design in `research/` describes a much larger agentic loop. This implementation keeps the safety-critical core (planner, validator, adapters, approvals, graph). The finding-verification gate (confirmed-asset promotion) and a constrained LLM proposer are implemented; automatic retries remain deferred.

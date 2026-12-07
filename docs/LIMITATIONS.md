@@ -24,6 +24,7 @@
 - **`credential_validation` covers SMB/LDAP/WinRM/SSH/MSSQL/FTP/MySQL** via netexec/curl/mysql; other protocols (PostgreSQL, Oracle, …) are not implemented.
 - **Objectives `ad`/`credentials`/`custom` do not filter the planner yet** — only `web` narrows the proposal set; the rest behave like `full`.
 - **No automatic retry** of failed intents yet: `OffensiveStore.requeue_failed` exists but the runner does not drive it.
-- **No finding-verification gate yet**: adapter facts and assets are recorded in the exploration graph, but turning them into confirmed findings is a later step.
+- **The finding-verification gate is heuristic.** Confirmed graph assets (valid credentials, footholds, recovered hashes, confirmed injections, anonymous access) are promoted to the shared `findings` table with a `confirmed_observation` classification; nuclei matches without a CVE become `unverified_hypothesis`. The mapping is hand-written (`aiszx/offensive/findings.py`) — a promotion rule, not an independent re-test.
+- **The LLM proposer is optional and constrained.** With `offensive.llm.enabled`, a model may *suggest* intents, but each suggestion passes the same validator and approval gate; the model cannot execute or bypass scope, the blocked-type list or the risk policy.
 - **Intents execute up to `offensive.budget.max_concurrent_workers` at once**, but the tool execution stays off the database; results are recorded by a single writer.
 - **`exploit_run` and `lateral_exec` are disabled by default** and always approval-gated; `persistence` is not implemented and is blocked.
