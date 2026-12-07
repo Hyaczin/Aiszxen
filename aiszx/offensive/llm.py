@@ -17,7 +17,7 @@ import urllib.request
 from typing import Any
 
 from aiszx.core.errors import AiszxError
-from aiszx.offensive.models import INTENT_TYPES, Asset, Intent, IntentCandidate, Task
+from aiszx.offensive.models import INTENT_TYPES, Intent, IntentCandidate, Task
 
 
 def _chat(config: Any, system: str, user: str, *, max_tokens: int = 1000) -> str:
@@ -56,24 +56,23 @@ class LlmProposer:
     def enabled(self) -> bool:
         return bool(self.config.enabled and self.config.model and self.config.base_url)
 
-    def propose(self, task: Task, assets: list[Asset], phase: str) -> list[IntentCandidate]:
+    def propose(self, task: Task, context: str, phase: str) -> list[IntentCandidate]:
         if not self.enabled:
             return []
-        reply = self._call(self._prompt(task, assets, phase))
+        reply = self._call(self._prompt(task, context, phase))
         return self._parse(reply)[: max(0, self.config.max_proposals)]
 
-    def _prompt(self, task: Task, assets: list[Asset], phase: str) -> str:
+    def _prompt(self, task: Task, context: str, phase: str) -> str:
         allowed = sorted(self.config.allowed_intent_types or list(INTENT_TYPES))
-        summary = ", ".join(f"{a.kind}:{a.key}" for a in assets[:40]) or "none"
         return (
             "You are proposing the next step of an authorised penetration test.\n"
             f"Goal: {task.goal}\nObjective: {task.objective}\nPhase: {phase}\n"
-            f"Target: {task.target_name}\nObserved assets: {summary}\n"
             f"Allowed intent types: {', '.join(allowed)}\n"
             f"Propose up to {self.config.max_proposals} next intents as a JSON array of objects with keys "
             '"type", "target", "payload", "rationale", "confidence". '
             "Only propose actions whose preconditions are already observed; never invent credentials, "
-            "hosts or URLs; keep confidence low unless the evidence is direct."
+            "hosts or URLs; keep confidence low unless the evidence is direct.\n\n"
+            f"Task state:\n{context}"
         )
 
     def _call(self, prompt: str) -> str:

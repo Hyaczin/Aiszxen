@@ -363,6 +363,17 @@ def test_store_credential_lifecycle(services, config, db):
     assert store.remove_credential(target.id, "http", "admin") is True
 
 
+def test_context_summarize():
+    from aiszx.offensive.context import summarize
+    assets = [
+        _asset("endpoint", "http://x/", {"url": "http://x/", "status": 200}),
+        _asset("credential", "credential:ssh:10.10.10.5:admin",
+               {"username": "admin", "host": "10.10.10.5", "valid": True}),
+    ]
+    summary = summarize(_task(), assets, [], [])
+    assert "endpoint (1)" in summary and "credential (1)" in summary and "admin" in summary
+
+
 def test_findings_gate_promotes_confirmed_assets():
     from aiszx.assessment.model import CONFIRMED, HYPOTHESIS
     from aiszx.offensive.findings import drafts_from_assets

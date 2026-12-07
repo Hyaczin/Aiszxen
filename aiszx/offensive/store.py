@@ -578,6 +578,12 @@ class OffensiveStore:
             self.add_node(row["task_id"], f"finding:{finding_id_value}", "finding", finding_id_value,
                           row["title"], state=state)
 
+    def findings(self, task_id: str) -> list[dict[str, Any]]:
+        rows = self.db.query(
+            "SELECT rule_id, title, severity, confidence, classification, status FROM findings"
+            " WHERE origin = 'offensive' AND origin_ref = ? ORDER BY severity, title", (task_id,))
+        return [dict(r) for r in rows]
+
     # -- credentials (operator-supplied, for authenticated scanning) ---------
     def add_credential(self, target_id: str, protocol: str, username: str, password: str) -> bool:
         """Add or update an operator-supplied credential. Returns True if newly created."""

@@ -74,7 +74,10 @@ class Planner:
                            "authenticated_scan")]
         if self._llm.enabled:
             try:
-                candidates.extend(self._llm.propose(task, assets, phase))
+                from aiszx.offensive.context import summarize
+
+                context = summarize(task, assets, store.intents(task.id), store.findings(task.id))
+                candidates.extend(self._llm.propose(task, context, phase))
             except Exception as exc:  # an LLM outage must never block deterministic planning
                 notes.append(f"LLM proposer skipped this cycle: {exc}")
         return Plan(candidates, notes)
