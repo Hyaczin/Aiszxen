@@ -96,6 +96,9 @@ FRAMEWORK_SCHEMA: dict[str, Any] = {
         "allow_dcsync": bool,
         "allow_persistence": bool,
         "allow_destructive": bool,
+        "allow_bruteforce": bool,
+        "bruteforce_wordlist": Optional(str),
+        "bruteforce_users": ListOf(str),
         "allowed_intent_types": ListOf(str),
         "blocked_intent_types": ListOf(str),
         "approvals": {
@@ -281,6 +284,9 @@ class OffensiveConfig:
     allow_dcsync: bool
     allow_persistence: bool
     allow_destructive: bool
+    allow_bruteforce: bool
+    bruteforce_wordlist: str | None
+    bruteforce_users: tuple[str, ...]
     allowed_intent_types: tuple[str, ...]
     blocked_intent_types: tuple[str, ...]
     approval_assisted: str
@@ -399,6 +405,8 @@ def _build(merged: dict[str, Any], *, data_dir: Path, user_config_dir: Path, sou
             raise ConfigError(f"offensive.approvals.{name}: unknown risk(s): {', '.join(sorted(unknown))}")
     if off["allowed_intent_types"] and set(off["blocked_intent_types"]) - set(off["allowed_intent_types"]):
         raise ConfigError("offensive.blocked_intent_types must also appear in allowed_intent_types")
+    if off["allow_bruteforce"] and not off["bruteforce_wordlist"]:
+        raise ConfigError("offensive.bruteforce_wordlist must be set when offensive.allow_bruteforce is true")
 
     return FrameworkConfig(
         data_dir=data_dir,
@@ -426,6 +434,9 @@ def _build(merged: dict[str, Any], *, data_dir: Path, user_config_dir: Path, sou
             allow_dcsync=off["allow_dcsync"],
             allow_persistence=off["allow_persistence"],
             allow_destructive=off["allow_destructive"],
+            allow_bruteforce=off["allow_bruteforce"],
+            bruteforce_wordlist=off["bruteforce_wordlist"],
+            bruteforce_users=tuple(off["bruteforce_users"]),
             allowed_intent_types=tuple(off["allowed_intent_types"]),
             blocked_intent_types=tuple(off["blocked_intent_types"]),
             approval_assisted=off["approvals"]["assisted"],

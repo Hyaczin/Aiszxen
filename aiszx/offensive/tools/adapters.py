@@ -42,6 +42,7 @@ def execute(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         "exploit_check": exploit_check,
         "exploit_run": exploit_run,
         "credential_validation": credential_validation,
+        "bruteforce": bruteforce,
         "lateral_exec": lateral_exec,
         "kerberoast": kerberoast,
         "pass_the_hash": pass_the_hash,
@@ -526,8 +527,12 @@ def exploit_run(intent: Intent, ctx: ToolContext) -> ToolOutcome:
 
 # -- credentials and post-exploitation --------------------------------------
 def credential_validation(intent: Intent, ctx: ToolContext) -> ToolOutcome:
-    host = intent.target
     protocol = intent.payload.get("protocol", "smb")
+    if protocol == "ftp":
+        return _credential_ftp(intent, ctx)
+    if protocol == "mysql":
+        return _credential_mysql(intent, ctx)
+    host = intent.target
     username = intent.payload.get("username")
     password = intent.payload.get("password")
     domain = intent.payload.get("domain", "")
@@ -557,6 +562,98 @@ def credential_validation(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     result.summary = f"{protocol} credentials for {username}@{host}: " + ("valid" if valid else "not accepted")
     result.artifacts = {**public, "password": "***"}
     result.sensitive = True
+    return result
+
+
+def _credential_ftp(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    host = intent.target
+    username = intent.payload.get("username")
+    password = intent.payload.get("password")
+    out = ctx.artifact_dir(intent)
+    cmd = Command(label="ftp_login", tool="curl",
+                  argv=["-s", "--connect-timeout", "10", "--max-time", "30",
+                        "--user", f"{username}:{password}", "--list-only", f"ftp://{host}/"],
+                  targets=[_bare_host(host)], redact=[password],
+                  timeout=ctx.app.config.offensive.timeouts.get("credential_validation", 120))
+    result = ctx.run(cmd, out_dir=out)
+    if result.status in ("unavailable", "timeout", "cancelled", "scope"):
+        return result
+    valid = result.succeeded and result.exit_code != 67
+    public = {"protocol": "ftp", "host": host, "username": username, "domain": "",
+              "valid": valid, "admin": False, "intent": intent.id}
+    result.status = "ok"
+    result.summary = f"ftp credentials for {username}@{host}: " + ("valid" if valid else "not accepted")
+    result.facts.append(IntentFact("credential.validated", public, "credential_validation"))
+    result.assets.append(AssetCandidate("credential", f"credential:ftp:{host}:{username}",
+                                        {**public, "password": password}, sensitive=True))
+    result.artifacts = {**public, "password": "***"}
+    result.sensitive = True
+    return result
+
+
+def _credential_mysql(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    host = intent.target
+    username = intent.payload.get("username")
+    password = intent.payload.get("password")
+    out = ctx.artifact_dir(intent)
+    cmd = Command(label="mysql_login", tool="mysql",
+                  argv=["-h", host, "-u", username, f"-p{password}", "--connect-timeout", "10",
+                        "-e", "SELECT 1"],
+                  targets=[_bare_host(host)], redact=[password],
+                  timeout=ctx.app.config.offensive.timeouts.get("credential_validation", 120))
+    result = ctx.run(cmd, out_dir=out)
+    if result.status in ("unavailable", "timeout", "cancelled", "scope"):
+        return result
+    valid = result.succeeded
+    public = {"protocol": "mysql", "host": host, "username": username, "domain": "",
+              "valid": valid, "admin": valid, "intent": intent.id}
+    result.status = "ok"
+    result.summary = f"mysql credentials for {username}@{host}: " + ("valid" if valid else "not accepted")
+    result.facts.append(IntentFact("credential.validated", public, "credential_validation"))
+    result.assets.append(AssetCandidate("credential", f"credential:mysql:{host}:{username}",
+                                        {**public, "password": password}, sensitive=True))
+    result.artifacts = {**public, "password": "***"}
+    result.sensitive = True
+    return result
+
+
+def bruteforce(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    host = intent.target
+    protocol = intent.payload.get("protocol")
+    username = intent.payload.get("username")
+    wordlist = intent.payload.get("wordlist")
+    if protocol not in ("ftp", "ssh", "smb", "mysql"):
+        raise IntentError(f"unsupported brute-force protocol {protocol!r}")
+    if not username or not wordlist:
+        raise IntentError("bruteforce needs a username and a wordlist")
+    out = ctx.artifact_dir(intent)
+    results = out / "hydra.txt"
+    argv = ["-l", username, "-P", wordlist, "-f", "-o", str(results), f"{protocol}://{host}"]
+    if protocol == "ssh":
+        argv += ["-t", "4"]
+    cmd = Command(label="bruteforce", tool="hydra", argv=argv, targets=[_bare_host(host)],
+                  timeout=ctx.app.config.offensive.timeouts.get("bruteforce", 1200))
+    result = ctx.run(cmd, out_dir=out)
+    if result.status in ("unavailable", "timeout", "cancelled", "scope"):
+        return result
+    if not result.succeeded:
+        result.status = "ok"
+        result.summary = f"brute force ({username} over {protocol} on {host}): no password found"
+        result.limitations.append("the wordlist did not yield a valid password")
+        result.artifacts = {"found": False}
+        return result
+    text = ctx.read_text(results, 512_000) + "\n" + ctx.read_text(result.stdout_path, 512_000)
+    found = _hydra_password(text)
+    if found:
+        result.assets.append(AssetCandidate(
+            "credential", f"credential:bruteforce:{protocol}:{host}:{username}",
+            {"username": username, "password": found, "host": _bare_host(host),
+             "protocol": protocol, "candidate": False, "valid": True}, sensitive=True))
+        result.summary = f"brute force found {protocol} password for {username}@{host}"
+        result.sensitive = True
+    else:
+        result.summary = f"brute force ({username} over {protocol} on {host}): no password found"
+    result.artifacts = {"found": bool(found)}
     return result
 
 
@@ -936,6 +1033,15 @@ def _harvest_credentials(text: str) -> list[dict]:
         seen.add((username, password))
         found.append({"username": username, "password": password})
     return found
+
+
+def _hydra_password(text: str) -> str | None:
+    for line in text.splitlines():
+        if "login:" in line and "password:" in line:
+            m = re.search(r"password:\s*(\S+)", line)
+            if m:
+                return m.group(1)
+    return None
 
 
 def _ftp_harvest(ctx: ToolContext, host: str, out: Path, entries: list[str]) -> list[dict]:

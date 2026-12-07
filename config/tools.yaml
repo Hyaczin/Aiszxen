@@ -185,6 +185,20 @@ tools:
     version_cmd: [--version]
     version_regex: '^curl (\d+\.\d+(?:\.\d+)?)'
 
+  mysql:
+    description: MySQL/MariaDB client (credential validation)
+    binaries: [mysql, mariadb]
+    apt: mysql-client
+    version_cmd: [--version]
+    version_regex: 'mysql\s+Ver\s+(\d+\.\d+(?:\.\d+)?)'
+
+  hydra:
+    description: Password brute-force (wordlist)
+    binaries: [hydra]
+    apt: hydra
+    version_cmd: [-h]
+    version_regex: 'Hydra v(\d+\.\d+(?:\.\d+)?)'
+
   openssl:
     description: TLS inspection
     binaries: [openssl]

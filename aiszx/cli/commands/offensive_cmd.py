@@ -68,6 +68,12 @@ def _approver():
     def approve(intent) -> bool:
         print(f"\nApproval required: {intent.type} on {intent.target} (risk: {intent.risk})")
         print(f"  rationale: {intent.rationale}")
+        if intent.type == "bruteforce":
+            print("  ⚠  DISCLAIMER: brute force can lock accounts and generate heavy, detectable traffic.")
+            print("     Only proceed if the target has NO lockout policy and you are authorised to test it.")
+            if not confirm("Proceed with brute force?", assume_yes=False):
+                return False
+            return confirm("Confirm a second time?", assume_yes=False)
         return confirm("Approve now?", assume_yes=False)
 
     return approve if sys.stdin.isatty() else None

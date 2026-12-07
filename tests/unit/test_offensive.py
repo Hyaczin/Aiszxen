@@ -38,6 +38,9 @@ def _config(**overrides) -> OffensiveConfig:
         allow_dcsync=False,
         allow_persistence=False,
         allow_destructive=False,
+        allow_bruteforce=False,
+        bruteforce_wordlist=None,
+        bruteforce_users=("admin", "root"),
         allowed_intent_types=tuple(INTENT_TYPES),
         blocked_intent_types=("persistence",),
         approval_assisted="all",
@@ -389,7 +392,7 @@ def test_runner_run_assisted_waits_for_approval(app, config, db):
     final = runner.run(task.id)
     assert final.status == "waiting_approval"
     intents = OffensiveStore(db, config.data_dir).intents(task.id)
-    assert len(intents) == 2 and {i.type for i in intents} == {"http_probe"}
+    assert len(intents) == 3 and {i.type for i in intents} == {"port_scan", "http_probe"}
     assert all(i.state == "pending_approval" for i in intents)
 
 

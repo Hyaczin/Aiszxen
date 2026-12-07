@@ -26,7 +26,7 @@ from aiszx.offensive.models import (
 
 BLOCKED_METADATA_HOSTS = {"169.254.169.254", "metadata.google.internal", "metadata", "instance-data"}
 SAFE_MODULES = "exploit_check/exploit_run module must be one of offensive.exploit_modules values"
-ALLOWED_PROTOCOLS = ("smb", "ldap", "winrm", "ssh", "ftp", "mssql")
+ALLOWED_PROTOCOLS = ("smb", "ldap", "winrm", "ssh", "ftp", "mssql", "mysql")
 ALLOWED_MSF_OPTIONS = {
     "RHOSTS", "RPORT", "RPORT", "TARGETURI", "URI", "SSL", "VHOST", "DOMAIN", "USERNAME", "PASSWORD",
     "SMBUser", "SMBPass", "SMBDomain", "CMD", "LHOST", "LPORT", "PAYLOAD", "TARGET",
@@ -124,7 +124,8 @@ class IntentValidator:
         if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec",
                            "kerberoast", "pass_the_hash", "dcsync",
                            "reverse_shell", "post_session", "local_exploit",
-                           "port_scan", "ftp_enum", "smb_enum", "snmp_enum", "service_enum"):
+                           "port_scan", "ftp_enum", "smb_enum", "snmp_enum", "service_enum",
+                           "bruteforce"):
             return self._hostport(raw)
         raise IntentRejected(f"no target validator for {intent_type}")
 
@@ -239,6 +240,18 @@ class IntentValidator:
             if not all(isinstance(p, int) and 1 <= p <= 65535 for p in ports):
                 raise IntentRejected("service_enum ports must be integers 1-65535")
             return {"ports": [int(p) for p in ports]}
+        if intent_type == "bruteforce":
+            self._keys(payload, {"protocol", "username", "wordlist"})
+            protocol = str(payload.get("protocol", "")).lower()
+            if protocol not in ("ftp", "ssh", "smb", "mysql"):
+                raise IntentRejected("bruteforce protocol must be ftp, ssh, smb or mysql")
+            username = payload.get("username")
+            if not isinstance(username, str) or not SAFE_USER.fullmatch(username):
+                raise IntentRejected("bruteforce username is invalid")
+            wordlist = payload.get("wordlist")
+            if not isinstance(wordlist, str) or not wordlist.strip():
+                raise IntentRejected("bruteforce wordlist must be a file path")
+            return {"protocol": protocol, "username": username, "wordlist": wordlist.strip()}
         if intent_type == "vuln_scan":
             self._keys(payload, {"severities"})
             severities = payload.get("severities", list(self.config.nuclei_severities))

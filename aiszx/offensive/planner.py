@@ -253,6 +253,20 @@ class Planner:
                            f"to {host}."),
                 anchors=[f"asset:hash:{h.key}"],
             ))
+        if self.config.allow_bruteforce and self.config.bruteforce_wordlist:
+            host = task.pinned_address or task.target_name
+            for proto, _ in self._bruteforce_targets(assets, host):
+                for username in self.config.bruteforce_users:
+                    candidates.append(IntentCandidate(
+                        type="bruteforce", target=host,
+                        payload={"protocol": proto, "username": username,
+                                 "wordlist": self.config.bruteforce_wordlist},
+                        confidence="low",
+                        rationale=(f"Password-guessing brute force ({username} over {proto} on {host}) "
+                                   f"using {self.config.bruteforce_wordlist}. WARNING: this can lock "
+                                   f"accounts and generate heavy, detectable traffic; only run it against "
+                                   f"targets you are authorised to test that do not enforce lockout."),
+                    ))
         if task.objective in ("credentials", "ad", "full"):
             notes.append("credential and AD attacks need supplied credentials; none were added automatically")
         return candidates
@@ -376,9 +390,33 @@ class Planner:
                 protos.append("ldap")
             elif port == 5985 or name == "winrm":
                 protos.append("winrm")
+            elif port == 21 or name == "ftp":
+                protos.append("ftp")
+            elif port == 3306 or name in ("mysql", "mariadb"):
+                protos.append("mysql")
             elif port == 1433 or name in ("mssql", "ms-sql-s", "ms-sql-m"):
                 protos.append("mssql")
         return list(dict.fromkeys(protos))
+
+
+    @staticmethod
+    def _bruteforce_targets(assets: dict[str, list[Asset]], host: str) -> list[tuple[str, str]]:
+        targets: list[tuple[str, str]] = []
+        for svc in assets.get("service", []):
+            port = svc.value.get("port")
+            name = (svc.value.get("service") or "").lower()
+            proto = None
+            if port == 21 or name == "ftp":
+                proto = "ftp"
+            elif port == 22 or name == "ssh":
+                proto = "ssh"
+            elif port in (445, 139) or name in ("smb", "microsoft-ds"):
+                proto = "smb"
+            elif port == 3306 or name in ("mysql", "mariadb"):
+                proto = "mysql"
+            if proto:
+                targets.append((proto, host))
+        return list(dict.fromkeys(targets))
 
 
 def store_asset(assets: dict[str, list[Asset]], kind: str, key: str) -> Asset | None:

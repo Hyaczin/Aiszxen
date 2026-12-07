@@ -46,6 +46,9 @@ offensive:
   allow_dcsync: false               # secretsdump -just-dc: replicate credentials from a domain controller
   allow_persistence: false          # not implemented; reserved so a future adapter cannot silently enable it
   allow_destructive: false          # no destructive adapter exists; a future one stays disabled by default
+  allow_bruteforce: false           # hydra wordlist brute force; HIGH lockout/DoS risk — enable only for targets without lockout
+  bruteforce_wordlist: null         # password list for brute force (e.g. /usr/share/wordlists/rockyou.txt)
+  bruteforce_users: [admin, administrator, root, guest, user, test]
   allowed_intent_types:
     - http_probe
     - content_discovery
@@ -66,6 +69,12 @@ offensive:
     - pass_the_hash
     - dcsync
     - persistence
+    - port_scan
+    - ftp_enum
+    - smb_enum
+    - snmp_enum
+    - service_enum
+    - bruteforce
   blocked_intent_types: [persistence]
   approvals:
     assisted: all                   # every action needs an explicit human decision
