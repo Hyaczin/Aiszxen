@@ -718,20 +718,21 @@ def _bare_host(value: str) -> str:
 
 
 def _wordlists(ctx: ToolContext) -> list[Path]:
-    """Return the content-discovery wordlists to try, smallest first.
+    """Return the content-discovery wordlists to try, in escalating order.
 
-    Uses Parrot OS default locations (SecLists and /usr/share/wordlists) when present, falling
-    back to the bundled list; the caller tries them in order and stops on the first that hits.
+    Parrot OS default locations (/usr/share/wordlists and SecLists) are tried first, from the
+    small dirb list up to the large raft lists; the bundled list is only a fallback for machines
+    without them. The caller tries them in order and stops on the first that hits.
     """
     configured = ctx.app.config.offensive.wordlist
     if configured:
         return [Path(configured).expanduser()]
     candidates = [
-        paths.SHIPPED_CONFIG_DIR / "wordlists" / "common.txt",
         Path("/usr/share/wordlists/dirb/common.txt"),
         Path("/usr/share/seclists/Discovery/Web-Content/common.txt"),
         Path("/usr/share/seclists/Discovery/Web-Content/raft-small-words.txt"),
         Path("/usr/share/seclists/Discovery/Web-Content/raft-medium-words.txt"),
+        paths.SHIPPED_CONFIG_DIR / "wordlists" / "common.txt",
     ]
     out: list[Path] = []
     seen: set[str] = set()
