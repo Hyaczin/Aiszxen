@@ -117,6 +117,15 @@ FRAMEWORK_SCHEMA: dict[str, Any] = {
         "nuclei_templates": Optional(str),
         "nuclei_severities": ListOf(str),
         "exploit_modules": MapOf(str, key_re=r"^[A-Za-z0-9][A-Za-z0-9_.:-]*$"),
+        "lhost": Optional(str),
+        "lport": int,
+        "msfrpc": {
+            "host": str,
+            "port": int,
+            "user": str,
+            "password": str,
+            "timeout": int,
+        },
         "llm": {
             "enabled": bool,
             "model": str,
@@ -253,6 +262,15 @@ class OffensiveLlmConfig:
 
 
 @dataclass(frozen=True)
+class OffensiveMsfrpcConfig:
+    host: str
+    port: int
+    user: str
+    password: str
+    timeout: int
+
+
+@dataclass(frozen=True)
 class OffensiveConfig:
     enabled: bool
     require_authorisation_ref: bool
@@ -275,6 +293,9 @@ class OffensiveConfig:
     nuclei_templates: str | None
     nuclei_severities: tuple[str, ...]
     exploit_modules: Mapping[str, str]
+    lhost: str | None
+    lport: int
+    msfrpc: OffensiveMsfrpcConfig
     llm: OffensiveLlmConfig
 
 
@@ -365,6 +386,12 @@ def _build(merged: dict[str, Any], *, data_dir: Path, user_config_dir: Path, sou
         raise ConfigError("offensive.llm.model must be set when offensive.llm.enabled is true")
     if any(v < 1 for v in off["timeouts"].values()):
         raise ConfigError("offensive.timeouts values must be >= 1 second")
+    if not (1 <= off["lport"] <= 65535):
+        raise ConfigError("offensive.lport must be 1-65535")
+    if not (1 <= off["msfrpc"]["port"] <= 65535):
+        raise ConfigError("offensive.msfrpc.port must be 1-65535")
+    if off["msfrpc"]["timeout"] < 1:
+        raise ConfigError("offensive.msfrpc.timeout must be >= 1")
     risks = {"passive", "active_safe", "active_noisy", "intrusive", "destructive"}
     for name in ("semi_auto_risks", "auto_risks"):
         unknown = set(off["approvals"][name]) - risks
@@ -411,6 +438,9 @@ def _build(merged: dict[str, Any], *, data_dir: Path, user_config_dir: Path, sou
             nuclei_templates=off["nuclei_templates"],
             nuclei_severities=tuple(off["nuclei_severities"]),
             exploit_modules=dict(off["exploit_modules"]),
+            lhost=off["lhost"],
+            lport=off["lport"],
+            msfrpc=OffensiveMsfrpcConfig(**off["msfrpc"]),
             llm=OffensiveLlmConfig(**off["llm"]),
         ),
         raw=merged,

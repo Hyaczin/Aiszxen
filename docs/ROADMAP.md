@@ -15,4 +15,4 @@
 | 11 | Coverage ledger and engagement report: derived coverage outcomes with analyst verdicts, Coverage section in target reports, engagement-wide report, unit durations in history ([ARCHITECTURE §22–23](ARCHITECTURE.md#23-milestone-11-implementation-notes)) | **done** |
 | 12 | Offensive subsystem: goal-driven planner, intent validator, tool adapters, runner and `offensive` CLI ([ARCHITECTURE §24](ARCHITECTURE.md#24-offensive-subsystem)) | **done** |
 | 13 | Offensive expansion: web exploitation (`cmd_injection_test`, `rce_command`), post-exploitation (`post_recon`), privilege-escalation enumeration (`local_privesc_check`) and AD attacks (`kerberoast`, `pass_the_hash`, `dcsync`) ([ARCHITECTURE §24](ARCHITECTURE.md#24-offensive-subsystem)) | **done** |
-| 14 | Session management: persistent shells (msfrpcd/RPC), reverse-shell handlers and Metasploit local exploits for privilege escalation | **planned** |
+| 14 | Session management: persistent shells (msfrpcd/RPC), reverse-shell handlers, post modules and Metasploit local exploits ([ARCHITECTURE §24](ARCHITECTURE.md#24-offensive-subsystem)) | **done** |

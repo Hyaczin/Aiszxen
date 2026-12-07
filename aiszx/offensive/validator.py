@@ -122,7 +122,8 @@ class IntentValidator:
                            "cmd_injection_test", "rce_command", "post_recon", "local_privesc_check"):
             return self._url(raw)
         if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec",
-                           "kerberoast", "pass_the_hash", "dcsync"):
+                           "kerberoast", "pass_the_hash", "dcsync",
+                           "reverse_shell", "post_session", "local_exploit"):
             return self._hostport(raw)
         raise IntentRejected(f"no target validator for {intent_type}")
 
@@ -365,6 +366,42 @@ class IntentValidator:
             if vector not in ("sqlmap", "commix", "webshell"):
                 raise IntentRejected(f"{intent_type} vector must be sqlmap, commix or webshell")
             return {"vector": vector}
+        if intent_type == "reverse_shell":
+            self._keys(payload, {"payload", "lhost", "lport"})
+            payload_name = payload.get("payload", "linux/x64/meterpreter/reverse_tcp")
+            if not isinstance(payload_name, str) or not re.fullmatch(r"[\w/]+/reverse_tcp", payload_name):
+                raise IntentRejected("reverse_shell payload must be a reverse_tcp payload path")
+            lhost = str(payload.get("lhost", ""))
+            if not lhost or not is_safe_host(lhost):
+                raise IntentRejected("invalid LHOST")
+            lport = payload.get("lport")
+            if not str(lport).isdigit() or not (1 <= int(lport) <= 65535):
+                raise IntentRejected("invalid LPORT")
+            return {"payload": payload_name, "lhost": lhost, "lport": str(lport)}
+        if intent_type == "post_session":
+            self._keys(payload, {"module", "session"})
+            module = payload.get("module")
+            if not isinstance(module, str) or not re.fullmatch(r"post/(linux|windows|multi)/(gather|recon)/[\w/]+", module):
+                raise IntentRejected("post_session module must be a gather/recon post module")
+            session = str(payload.get("session", ""))
+            if not session or not session.isdigit():
+                raise IntentRejected("post_session session must be a session id")
+            return {"module": module, "session": session}
+        if intent_type == "local_exploit":
+            self._keys(payload, {"module", "session", "lhost", "lport"})
+            module = payload.get("module")
+            if not isinstance(module, str) or not re.fullmatch(r"exploit/(linux|windows|multi)/local/[\w/]+", module):
+                raise IntentRejected("local_exploit module must be a local exploit module")
+            session = str(payload.get("session", ""))
+            if not session or not session.isdigit():
+                raise IntentRejected("local_exploit session must be a session id")
+            lhost = str(payload.get("lhost", ""))
+            if not lhost or not is_safe_host(lhost):
+                raise IntentRejected("invalid LHOST")
+            lport = payload.get("lport")
+            if not str(lport).isdigit() or not (1 <= int(lport) <= 65535):
+                raise IntentRejected("invalid LPORT")
+            return {"module": module, "session": session, "lhost": lhost, "lport": str(lport)}
         raise IntentRejected(f"no payload validator for {intent_type}")
 
     @staticmethod

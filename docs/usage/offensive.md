@@ -62,7 +62,9 @@ python3 pentest.py -e htb-labs offensive continue OT-<id>
 
 **Post-exploitation.** A confirmed foothold (from `rce_command`) leads to `post_recon`, which runs a bounded batch of read-only enumeration commands (`id`, `uname`, `cat /etc/passwd`, `sudo -l`, `ip addr`, `ps aux`) through the foothold and records the results as a system asset and evidence. It is disabled by default and approval-gated via `offensive.allow_post_exploitation`.
 
-**Privilege escalation.** `local_privesc_check` runs a read-only privesc enumeration batch (`sudo -l`, SUID binaries, file capabilities, kernel version, cron) through the foothold and records candidate escalation paths (a `privesc` asset). Exploiting the discovered path remains a manual, analyst step: running an actual msf local exploit needs session management, which is a later milestone.
+**Privilege escalation.** `local_privesc_check` runs a read-only privesc enumeration batch (`sudo -l`, SUID binaries, file capabilities, kernel version, cron) through the foothold and records candidate escalation paths (a `privesc` asset).
+
+**Sessions.** Set `offensive.lhost` to your tun0/eth0 address and a confirmed foothold is upgraded to a persistent Metasploit session via `reverse_shell` (msfvenom payload + `multi/handler`). Each new session is recorded (`offensive_sessions`) and fed to `post_session` (e.g. `local_exploit_suggester`) and `local_exploit` for actual escalation. Sessions are managed over msfrpcd (`offensive.msfrpc.*`) and live for the duration of the task. The msfrpcd client follows Metasploit 6.x conventions; adjust `offensive.msfrpc.user`/`password` to match your msfrpcd setup.
 
 ## Configuration
 

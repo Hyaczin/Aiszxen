@@ -21,8 +21,10 @@ from typing import Any, Callable
 from aiszx.core.errors import AiszxError, NotFoundError, ScopeError
 from aiszx.core.fsutil import atomic_write_text
 from aiszx.core.timeutil import iso, parse_iso, utcnow
+from aiszx.offensive.msfrpc import MsfRpcError, MsfRpcServer
 from aiszx.offensive.models import (
     APPROVED,
+    AssetCandidate,
     BUDGET_EXHAUSTED,
     COMPLETED,
     EXECUTABLE_PHASES,
@@ -47,6 +49,8 @@ from aiszx.targets import resolver
 from aiszx.targets.engagements import ACTIVE, Engagement
 from aiszx.targets.identity import normalise_target
 
+_MSF_SESSION_INTENTS = {"reverse_shell", "post_session", "local_exploit"}
+
 
 class OffensiveRunner:
     """Drive one goal-driven offensive task against a registered, in-scope target."""
@@ -64,6 +68,7 @@ class OffensiveRunner:
         self.cancel = cancel or threading.Event()
         self.owner = Owner.current()
         self.max_workers = max(1, self.config.budget.max_concurrent_workers)
+        self._msf: MsfRpcServer | None = None
 
     # -- task creation -------------------------------------------------------
     def create_task(self, engagement_slug: str, target_raw: str, *, goal: str,
@@ -106,6 +111,8 @@ class OffensiveRunner:
             self._loop(task.id)
         finally:
             self.store.refresh_stats(task.id)
+            if self._msf is not None:
+                self._msf.stop()
         final = self.store.get_task(task.id)
         if final.status == RUNNING:  # cancelled or stopped before reaching a terminal state
             self.store.cancel_open(task.id)
@@ -129,6 +136,7 @@ class OffensiveRunner:
                 break
             added = self._plan(task)
             executed = self._drain_phase(task)
+            self._refresh_sessions(task)
             if self.store.pending_approvals(task_id):
                 self.store.update_task(task_id, status=WAITING_APPROVAL)
                 break
@@ -188,10 +196,11 @@ class OffensiveRunner:
     def _execute_batch(self, task: Task, intents: list[Intent]) -> None:
         eng = self._engagement(task)
         policy = self.app.scope().policy(eng)
+        msfrpc = self._msfrpc() if any(i.type in _MSF_SESSION_INTENTS for i in intents) else None
         contexts: dict[str, ToolContext] = {}
         for intent in intents:
             ctx = ToolContext(self.app, task, eng, self.store, self.store.task_dir(task),
-                              cancel_event=self.cancel, progress=self.progress, policy=policy)
+                              cancel_event=self.cancel, progress=self.progress, policy=policy, msfrpc=msfrpc)
             contexts[intent.id] = ctx
             ctx.record_context(intent)  # main-thread write: preconditions before execution
         with ThreadPoolExecutor(max_workers=min(self.max_workers, len(intents))) as pool:
@@ -293,6 +302,39 @@ class OffensiveRunner:
 
     def _owner(self) -> str:
         return f"{self.owner.pid}@{self.owner.host}"
+
+    def _msfrpc(self):
+        if self._msf is None:
+            cfg = self.config.msfrpc
+            server = MsfRpcServer(host=cfg.host, port=cfg.port, user=cfg.user, password=cfg.password)
+            try:
+                server.start()
+            except MsfRpcError as exc:
+                self.progress(f"[msfrpc] {exc}")
+                server.stop()
+                return None
+            self._msf = server
+        return self._msf.client
+
+    def _refresh_sessions(self, task: Task) -> None:
+        if self._msf is None:
+            return
+        try:
+            sessions = self._msf.client.list_sessions()
+        except MsfRpcError:
+            return
+        known = {s.msf_session_id for s in self.store.sessions(task.id)}
+        for sid, info in sessions.items():
+            sid = str(sid)
+            if sid in known or not isinstance(info, dict):
+                continue
+            host = info.get("tunnel_peer") or info.get("target_host") or task.target_name
+            kind = info.get("type") or "shell"
+            self.store.add_session(task.id, sid, str(host), str(kind), via=None)
+            self.store.add_asset(task.id, AssetCandidate(
+                "session", f"session:{sid}",
+                {"msf_session_id": sid, "host": str(host), "kind": str(kind)}))
+            self.progress(f"[session] {sid} ({kind}) from {host}")
 
     @staticmethod
     def _pinned_address(target) -> str | None:

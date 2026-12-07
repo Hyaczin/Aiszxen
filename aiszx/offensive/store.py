@@ -30,11 +30,13 @@ from aiszx.offensive.models import (
     IntentCandidate,
     PENDING_APPROVAL,
     PROPOSED,
+    SessionRecord,
     Task,
     new_approval_id,
     new_asset_id,
     new_evidence_id,
     new_intent_id,
+    new_session_id,
     new_task_id,
 )
 
@@ -87,6 +89,14 @@ def _intent(row) -> Intent:
         result=_loads(row["result_json"], {}), error_class=row["error_class"], error_message=row["error_message"],
         created_at=row["created_at"], updated_at=row["updated_at"], started_at=row["started_at"],
         ended_at=row["ended_at"],
+    )
+
+
+def _session(row) -> SessionRecord:
+    return SessionRecord(
+        id=row["id"], task_id=row["task_id"], msf_session_id=row["msf_session_id"],
+        host=row["host"], kind=row["kind"], via=row["via"],
+        opened_at=row["opened_at"], closed_at=row["closed_at"],
     )
 
 
@@ -652,3 +662,37 @@ class OffensiveStore:
 
     def task_dir(self, task: Task) -> Path:
         return self.data_dir / task.run_dir
+
+    # -- sessions ------------------------------------------------------------
+    def add_session(self, task_id: str, msf_session_id: str, host: str, kind: str,
+                    via: str | None) -> SessionRecord:
+        now = iso()
+        with self.db.transaction():
+            self.db.execute(
+                "INSERT INTO offensive_sessions (id, task_id, msf_session_id, host, kind, via, opened_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (new_session_id(), task_id, str(msf_session_id), host, kind, via, now))
+        record = self.get_session(task_id, msf_session_id)
+        assert record is not None
+        return record
+
+    def get_session(self, task_id: str, msf_session_id: str) -> SessionRecord | None:
+        row = self.db.query_one(
+            "SELECT * FROM offensive_sessions WHERE task_id = ? AND msf_session_id = ? ORDER BY opened_at DESC",
+            (task_id, str(msf_session_id)))
+        return _session(row) if row else None
+
+    def sessions(self, task_id: str) -> list[SessionRecord]:
+        rows = self.db.query("SELECT * FROM offensive_sessions WHERE task_id = ? ORDER BY opened_at", (task_id,))
+        return [_session(r) for r in rows]
+
+    def active_sessions(self, task_id: str) -> list[SessionRecord]:
+        rows = self.db.query(
+            "SELECT * FROM offensive_sessions WHERE task_id = ? AND closed_at IS NULL ORDER BY opened_at", (task_id,))
+        return [_session(r) for r in rows]
+
+    def close_session(self, task_id: str, msf_session_id: str) -> None:
+        with self.db.transaction():
+            self.db.execute(
+                "UPDATE offensive_sessions SET closed_at = ? WHERE task_id = ? AND msf_session_id = ? AND closed_at IS NULL",
+                (iso(), task_id, str(msf_session_id)))

@@ -123,6 +123,15 @@ INTENT_TYPES: dict[str, IntentTypeSpec] = {
         IntentTypeSpec("local_privesc_check", "post", "intrusive", None,
                        "Enumerate local privilege-escalation candidates (SUID, sudo, kernel, capabilities).",
                        enabled_setting="allow_post_exploitation"),
+        IntentTypeSpec("reverse_shell", "post", "intrusive", None,
+                       "Generate a payload and start a reverse-shell handler to obtain a session.",
+                       enabled_setting="allow_exploitation"),
+        IntentTypeSpec("post_session", "post", "intrusive", None,
+                       "Run an allow-listed Metasploit post module against a recorded session.",
+                       enabled_setting="allow_post_exploitation"),
+        IntentTypeSpec("local_exploit", "post", "intrusive", None,
+                       "Run an allow-listed Metasploit local exploit against a session to escalate.",
+                       enabled_setting="allow_exploitation"),
         IntentTypeSpec("persistence", "post", "destructive", None,
                        "Persistence is not implemented and is blocked by default.",
                        enabled_setting="allow_persistence"),
@@ -171,6 +180,18 @@ class Asset:
     sensitive: bool
     first_seen_at: str
     last_seen_at: str
+
+
+@dataclass
+class SessionRecord:
+    id: str
+    task_id: str
+    msf_session_id: str
+    host: str
+    kind: str
+    via: str | None
+    opened_at: str
+    closed_at: str | None
 
 
 @dataclass
@@ -341,3 +362,9 @@ def new_evidence_id() -> str:
     from aiszx.core.ids import new_id
 
     return "OE-" + new_id()[:12]
+
+
+def new_session_id() -> str:
+    from aiszx.core.ids import new_id
+
+    return "OS-" + new_id()[:12]

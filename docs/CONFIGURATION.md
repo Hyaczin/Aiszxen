@@ -69,4 +69,6 @@ The goal-driven offensive subsystem is configured under the `offensive:` key in 
 | `offensive.budget.*` | see file | max intents, per-type, durations, workers, attempts |
 | `offensive.allowed_intent_types` / `blocked_intent_types` | see file | which intent types may run (`persistence` is blocked) |
 | `offensive.exploit_modules` | CVE→module map | which Metasploit modules the planner may propose |
+| `offensive.lhost` / `offensive.lport` | `null` / `4444` | reverse-shell listener address/port (`lhost` must be set to enable `reverse_shell`) |
+| `offensive.msfrpc.*` | `127.0.0.1:55553` | msfrpcd address, user and password for persistent sessions |
 

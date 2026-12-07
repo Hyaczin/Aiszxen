@@ -242,6 +242,17 @@ tools:
     version_cmd: [--version]
     version_regex: 'Framework Version:\s*(\d+\.\d+(?:\.\d+)?)'
 
+  msfrpcd:
+    description: Metasploit RPC daemon (persistent sessions)
+    binaries: [msfrpcd]
+    apt: metasploit-framework
+
+  msfvenom:
+    description: Metasploit payload generator
+    binaries: [msfvenom]
+    apt: metasploit-framework
+    version_cmd: [--version]
+
   impacket-getuserspns:
     description: Impacket GetUserSPNs (Kerberoasting)
     binaries: [impacket-GetUserSPNs, GetUserSPNs.py]

@@ -11,8 +11,9 @@ from __future__ import annotations
 import pytest
 
 from aiszx.app import AppContext
-from aiszx.core.config import OffensiveBudget, OffensiveConfig, OffensiveLlmConfig
+from aiszx.core.config import OffensiveBudget, OffensiveConfig, OffensiveLlmConfig, OffensiveMsfrpcConfig
 from aiszx.core.errors import AiszxError
+from aiszx.offensive.msfrpc import MsfRpcClient
 from aiszx.offensive.models import (
     AssetCandidate,
     INTENT_TYPES,
@@ -49,6 +50,9 @@ def _config(**overrides) -> OffensiveConfig:
         nuclei_templates=None,
         nuclei_severities=("critical", "high", "medium", "low", "info"),
         exploit_modules={},
+        lhost=None,
+        lport=4444,
+        msfrpc=OffensiveMsfrpcConfig("127.0.0.1", 55553, "msf", "aiszxen", 30),
         llm=OffensiveLlmConfig(False, "", "https://api.openai.com/v1", 30, 3),
     )
     base.update(overrides)
@@ -159,6 +163,58 @@ def test_validator_accepts_local_privesc_check_when_enabled():
                                 payload={"vector": "webshell"}, rationale="x")
     out = v.validate(candidate, mode="auto")
     assert out.risk == "intrusive" and out.approval_required is True
+
+
+def test_validator_accepts_post_session():
+    v = _validator(_config(allow_post_exploitation=True))
+    candidate = IntentCandidate(type="post_session", target="10.10.10.5",
+                                payload={"module": "post/multi/recon/local_exploit_suggester", "session": "1"},
+                                rationale="x")
+    out = v.validate(candidate, mode="auto")
+    assert out.risk == "intrusive" and out.approval_required is True
+
+
+def test_validator_accepts_reverse_shell():
+    v = _validator(_config(allow_exploitation=True, lhost="10.10.14.5"))
+    candidate = IntentCandidate(type="reverse_shell", target="10.10.10.5",
+                                payload={"payload": "linux/x64/meterpreter/reverse_tcp",
+                                         "lhost": "10.10.14.5", "lport": 4444},
+                                rationale="x")
+    out = v.validate(candidate, mode="auto")
+    assert out.risk == "intrusive" and out.approval_required is True
+
+
+def test_msfrpc_client_login_and_sessions():
+    calls = []
+
+    def transport(url, payload, headers, timeout):
+        calls.append(payload)
+        method = payload["method"]
+        if method == "auth.login":
+            return {"jsonrpc": "2.0", "result": "token-123", "id": 1}
+        if method == "session.list":
+            return {"jsonrpc": "2.0", "result": {"1": {"type": "meterpreter", "tunnel_peer": "10.10.10.5:4444"}}, "id": 1}
+        return {"jsonrpc": "2.0", "result": {}, "id": 1}
+
+    client = MsfRpcClient(transport=transport)
+    assert client.login() == "token-123"
+    assert client.list_sessions()["1"]["type"] == "meterpreter"
+    assert calls[0]["method"] == "auth.login"
+
+
+def test_store_session_lifecycle(services, config, db):
+    services["scope"].add(services["default"], "10.10.10.0/24")
+    target = services["targets"].add("default", "10.10.10.5").target
+    store = OffensiveStore(db, config.data_dir)
+    task = store.create_task(engagement_id=services["default"].id, target_id=target.id,
+                             target_name=target.canonical, goal="g", objective="web", mode="assisted",
+                             phase="recon", run_id="run-1", run_dir="runs/run-1",
+                             pinned_address="10.10.10.5", budget={}, owner_pid=None, owner_host=None)
+    rec = store.add_session(task.id, "1", "10.10.10.5", "meterpreter", via=None)
+    assert rec.msf_session_id == "1" and rec.kind == "meterpreter"
+    assert [s.msf_session_id for s in store.active_sessions(task.id)] == ["1"]
+    store.close_session(task.id, "1")
+    assert store.active_sessions(task.id) == []
 
 
 # -- planner -----------------------------------------------------------------

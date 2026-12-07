@@ -57,6 +57,9 @@ offensive:
     - rce_command
     - post_recon
     - local_privesc_check
+    - reverse_shell
+    - post_session
+    - local_exploit
     - credential_validation
     - lateral_exec
     - kerberoast
@@ -93,6 +96,14 @@ offensive:
     CVE-2017-0144: exploit/windows/smb/ms17_010_eternalblue
     CVE-2019-0708: exploit/windows/rdp/cve_2019_0708_bluekeep_rce
     CVE-2021-44228: exploit/multi/http/log4shell_header_injection
+  lhost: null                       # reverse-shell listener address (your tun0/eth0 IP); null disables reverse_shell
+  lport: 4444                       # reverse-shell listener port
+  msfrpc:
+    host: 127.0.0.1
+    port: 55553
+    user: msf
+    password: aiszxen-rpc       # used to start msfrpcd and authenticate the client
+    timeout: 30
   llm:
     enabled: false                  # optional goal/next-step proposals; disabled by default
     model: ""
