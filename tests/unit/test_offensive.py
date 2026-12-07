@@ -350,6 +350,14 @@ def test_llm_approver_decide():
     assert LlmApprover._decide("") is False
 
 
+def test_llm_approver_denies_intrusive_without_calling_llm():
+    from aiszx.offensive.llm import LlmApprover
+    approver = LlmApprover(_config().llm)
+    fake = type("Intent", (), {"risk": "intrusive", "type": "exploit_run", "target": "x",
+                               "payload": {}, "rationale": "r"})()
+    assert approver.approve(fake) is False  # fails closed before any LLM call
+
+
 def test_planner_proposes_authenticated_scan_with_credentials():
     wall = _asset("auth_required", "auth:http:http://x/admin",
                   {"service": "http", "url": "http://x/admin", "reason": "HTTP 401"})
