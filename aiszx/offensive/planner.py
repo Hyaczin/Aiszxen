@@ -98,6 +98,15 @@ class Planner:
                 candidates.append(IntentCandidate(
                     type="snmp_enum", target=f"{host}:{port}", payload={}, confidence="medium",
                     rationale=f"Walk the public SNMP community on {host}:{port}.", anchors=anchor))
+        ports = sorted({svc.value.get("port") for svc in assets.get("service", []) if svc.value.get("port")})
+        if ports:
+            host = task.pinned_address or task.target_name
+            anchors = [self._anchor(svc) for svc in assets.get("service", [])]
+            candidates.append(IntentCandidate(
+                type="service_enum", target=host, payload={"ports": ports}, confidence="medium",
+                rationale=f"Run nmap default scripts against {len(ports)} open port(s) on {host} for service/AD enumeration.",
+                anchors=anchors,
+            ))
         endpoints = [a for a in assets.get("endpoint", []) if self._interesting(a)]
         for asset in endpoints[:5]:
             url = asset.value.get("url") or ""
@@ -174,6 +183,23 @@ class Planner:
                            "and is intrusive; an analyst must approve it."),
                 requires=[check.value.get("intent")] if check.value.get("intent") else [],
             ))
+        for cred in assets.get("credential", []):
+            if not cred.value.get("candidate"):
+                continue
+            username = cred.value.get("username")
+            password = cred.value.get("password")
+            host = cred.value.get("host") or task.pinned_address or task.target_name
+            if not username or not password:
+                continue
+            for protocol in self._open_protocols(assets):
+                candidates.append(IntentCandidate(
+                    type="credential_validation", target=host,
+                    payload={"protocol": protocol, "username": username, "password": password,
+                             "domain": cred.value.get("domain", "")},
+                    confidence="medium",
+                    rationale=f"Validate the harvested credential {username} against {protocol} on {host}.",
+                    anchors=[f"asset:credential:{cred.key}"],
+                ))
         for cred in assets.get("credential", []):
             if not cred.value.get("valid") or not cred.value.get("password"):
                 continue
@@ -333,6 +359,26 @@ class Planner:
         if module in set(self.config.exploit_modules.values()):
             return module
         return None
+
+
+    @staticmethod
+    def _open_protocols(assets: dict[str, list[Asset]]) -> list[str]:
+        """Map discovered open services to the protocols ``credential_validation`` can target."""
+        protos: list[str] = []
+        for svc in assets.get("service", []):
+            port = svc.value.get("port")
+            name = (svc.value.get("service") or "").lower()
+            if port in (445, 139) or name in ("smb", "microsoft-ds", "netbios-ssn"):
+                protos.append("smb")
+            elif port == 22 or name == "ssh":
+                protos.append("ssh")
+            elif port in (389, 636) or name in ("ldap", "ldaps"):
+                protos.append("ldap")
+            elif port == 5985 or name == "winrm":
+                protos.append("winrm")
+            elif port == 1433 or name in ("mssql", "ms-sql-s", "ms-sql-m"):
+                protos.append("mssql")
+        return list(dict.fromkeys(protos))
 
 
 def store_asset(assets: dict[str, list[Asset]], kind: str, key: str) -> Asset | None:

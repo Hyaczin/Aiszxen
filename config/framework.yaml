@@ -87,6 +87,7 @@ offensive:
     ftp_enum: 90
     smb_enum: 90
     snmp_enum: 90
+    service_enum: 600
     exploit_check: 180
     exploit_run: 300
     credential_validation: 120

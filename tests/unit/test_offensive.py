@@ -291,6 +291,33 @@ def test_planner_web_objective_filters_service_enum():
     assert all(c.type != "ftp_enum" for c in plan.candidates)
 
 
+def test_harvest_credentials():
+    from aiszx.offensive.tools.adapters import _harvest_credentials
+    text = "user: admin\npassword: secret123\nlogin=bob pass=hunter2\nnothing here\n"
+    creds = _harvest_credentials(text)
+    assert {"username": "admin", "password": "secret123"} in creds
+    assert {"username": "bob", "password": "hunter2"} in creds
+
+
+def test_planner_enum_proposes_service_enum():
+    svc = _asset("service", "10.10.10.5:22/tcp",
+                 {"host": "10.10.10.5", "port": 22, "protocol": "tcp", "service": "ssh"})
+    plan = Planner(_config()).plan(_task(phase="enum", objective="full"), _FakeStore([svc]))
+    senum = next(c for c in plan.candidates if c.type == "service_enum")
+    assert senum.payload == {"ports": [22]}
+
+
+def test_planner_attack_proposes_credential_validation():
+    svc = _asset("service", "10.10.10.5:445/tcp",
+                 {"host": "10.10.10.5", "port": 445, "protocol": "tcp", "service": "microsoft-ds"})
+    cred = _asset("credential", "credential:harvested:10.10.10.5:bob",
+                  {"username": "bob", "password": "hunter2", "host": "10.10.10.5",
+                   "candidate": True, "valid": None})
+    plan = Planner(_config()).plan(_task(phase="attack", objective="full"), _FakeStore([svc, cred]))
+    cvals = [c for c in plan.candidates if c.type == "credential_validation"]
+    assert cvals and all(c.payload["protocol"] == "smb" for c in cvals)
+
+
 # -- store -------------------------------------------------------------------
 
 def test_store_task_intent_asset_lifecycle(services, config, db):

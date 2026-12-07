@@ -124,7 +124,7 @@ class IntentValidator:
         if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec",
                            "kerberoast", "pass_the_hash", "dcsync",
                            "reverse_shell", "post_session", "local_exploit",
-                           "port_scan", "ftp_enum", "smb_enum", "snmp_enum"):
+                           "port_scan", "ftp_enum", "smb_enum", "snmp_enum", "service_enum"):
             return self._hostport(raw)
         raise IntentRejected(f"no target validator for {intent_type}")
 
@@ -231,6 +231,14 @@ class IntentValidator:
         if intent_type in ("port_scan", "ftp_enum", "smb_enum", "snmp_enum"):
             self._keys(payload, set())
             return {}
+        if intent_type == "service_enum":
+            self._keys(payload, {"ports"})
+            ports = payload.get("ports", [])
+            if not isinstance(ports, list) or not ports:
+                raise IntentRejected("service_enum ports must be a non-empty list")
+            if not all(isinstance(p, int) and 1 <= p <= 65535 for p in ports):
+                raise IntentRejected("service_enum ports must be integers 1-65535")
+            return {"ports": [int(p) for p in ports]}
         if intent_type == "vuln_scan":
             self._keys(payload, {"severities"})
             severities = payload.get("severities", list(self.config.nuclei_severities))

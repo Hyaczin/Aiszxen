@@ -99,6 +99,8 @@ INTENT_TYPES: dict[str, IntentTypeSpec] = {
                        "List SMB shares anonymously (no credentials)."),
         IntentTypeSpec("snmp_enum", "enum", "active_noisy", "snmpwalk",
                        "Walk the public SNMP community string for basic system information."),
+        IntentTypeSpec("service_enum", "enum", "active_noisy", "nmap",
+                       "Run nmap default scripts against the discovered open ports for service/AD enumeration."),
         IntentTypeSpec("sqli_test", "attack", "active_noisy", "sqlmap",
                        "Bounded sqlmap request testing (never dumps data)."),
         IntentTypeSpec("cmd_injection_test", "attack", "active_noisy", "commix",
