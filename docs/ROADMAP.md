@@ -20,3 +20,4 @@
 | 16 | Finding-verification gate (confirmed assets → shared `findings` with classification) and a constrained LLM intent proposer behind the validator | **done** |
 | 17 | Constrained LLM agent mode: LLM proposer + bounded LLM approver (`offensive.llm.approval_enabled` + `approval_risk_ceiling`); intrusive/destructive stay human | **done** |
 | 18 | Authenticated scanning: operator credential store (`credential add`), `auth_required` detection, `authenticated_scan` (HTTP basic-auth re-scan) + service credential validation | **done** |
+| 19 | Web depth (XSS): `xss_test` via dalfox against query params and forms (reflected XSS) | **done** |
