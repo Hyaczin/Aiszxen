@@ -125,6 +125,8 @@ INTENT_TYPES: dict[str, IntentTypeSpec] = {
                        "Bounded sqlmap request testing (never dumps data)."),
         IntentTypeSpec("cmd_injection_test", "attack", "active_noisy", "commix",
                        "Test a URL/parameter for command injection with a bounded request profile."),
+        IntentTypeSpec("xss_test", "attack", "active_noisy", "dalfox",
+                       "Test a URL/parameter for reflected cross-site scripting with a bounded request profile."),
         IntentTypeSpec("exploit_check", "attack", "intrusive", "msfconsole",
                        "Run a Metasploit module's non-exploiting `check` against one host."),
         IntentTypeSpec("exploit_run", "attack", "intrusive", "msfconsole",

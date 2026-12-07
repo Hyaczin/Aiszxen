@@ -249,6 +249,13 @@ tools:
     pipx: commix
     version_cmd: [--version]
 
+  dalfox:
+    description: XSS scanning and parameter analysis
+    binaries: [dalfox]
+    apt: dalfox
+    version_cmd: [version]
+    version_regex: 'v(\d+\.\d+(?:\.\d+)?)'
+
   msfconsole:
     description: Metasploit console (bounded checks and restricted exploits)
     binaries: [msfconsole]

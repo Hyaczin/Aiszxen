@@ -55,6 +55,7 @@ offensive:
     - vuln_scan
     - sqli_test
     - cmd_injection_test
+    - xss_test
     - exploit_check
     - exploit_run
     - rce_command
@@ -104,6 +105,7 @@ offensive:
     content_discovery: 600
     vuln_scan: 900
     sqli_test: 600
+    xss_test: 300
     ftp_enum: 90
     smb_enum: 90
     snmp_enum: 90

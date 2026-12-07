@@ -7,6 +7,7 @@ They are not modules: they never run automatically and they never chain commands
 from __future__ import annotations
 
 import html
+import json
 import re
 from pathlib import Path
 from urllib.parse import quote, urljoin, urlparse
@@ -49,6 +50,7 @@ def execute(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         "vuln_scan": vuln_scan,
         "sqli_test": sqli_test,
         "cmd_injection_test": cmd_injection_test,
+        "xss_test": xss_test,
         "exploit_check": exploit_check,
         "exploit_run": exploit_run,
         "credential_validation": credential_validation,
@@ -512,6 +514,41 @@ def sqli_test(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         result.summary = f"no SQL injection confirmed on {url}"
         result.limitations.append("a bounded sqlmap run cannot prove absence of injection")
     result.artifacts = {"vulnerable": vulnerable, "parameter": parameter, "dbms": dbms}
+    return result
+
+
+def xss_test(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    url = intent.target
+    out = ctx.artifact_dir(intent)
+    results = out / "dalfox.json"
+    argv = ["url", url, "--silence", "--no-color", "--format", "json", "-o", str(results)]
+    if intent.payload.get("data"):
+        argv += ["--data", intent.payload["data"]]
+    cmd = Command(label="xss_test", tool="dalfox", argv=argv,
+                  targets=[urlparse(url).hostname or url],
+                  timeout=ctx.app.config.offensive.timeouts.get("xss_test", 300))
+    result = ctx.run(cmd, out_dir=out)
+    if not result.succeeded:
+        return result
+    text = ctx.read_text(results, 2_000_000).strip()
+    rows: list[dict] = []
+    if text:
+        try:
+            parsed = json.loads(text)
+            rows = parsed if isinstance(parsed, list) else [parsed]
+        except ValueError:
+            rows = parse_json_lines(text)
+    confirmed = [r for r in rows if str(r.get("type") or "").upper() in ("V", "R")]
+    for row in confirmed:
+        param = row.get("param") or row.get("parameter")
+        value = {"type": "xss", "url": url, "parameter": param, "payload": row.get("payload"),
+                 "severity": "medium", "evidence": "dalfox reported reflected XSS"}
+        result.assets.append(AssetCandidate("vulnerability", f"xss:{url}:{param or 'xss'}", value))
+        result.facts.append(IntentFact("xss.confirmed", value, "xss_test"))
+    result.summary = f"XSS test on {url}: {len(confirmed)} reflection(s)"
+    if not confirmed:
+        result.limitations.append("no reflected XSS found; this does not prove absence of XSS")
+    result.artifacts = {"reflections": len(confirmed), "results": results.name}
     return result
 
 
