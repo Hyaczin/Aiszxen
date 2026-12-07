@@ -42,6 +42,9 @@ class Planner:
     def __init__(self, config: OffensiveConfig, *, wordlist: str | None = None) -> None:
         self.config = config
         self.wordlist = wordlist
+        from aiszx.offensive.llm import LlmProposer
+
+        self._llm = LlmProposer(config.llm)
 
     def plan(self, task: Task, store: OffensiveStore) -> Plan:
         if task.stop_requested:
@@ -67,6 +70,11 @@ class Planner:
                           ("port_scan", "http_probe", "content_discovery", "vuln_scan", "sqli_test",
                            "cmd_injection_test", "exploit_check", "rce_command", "post_recon",
                            "local_privesc_check", "reverse_shell", "post_session", "local_exploit")]
+        if self._llm.enabled:
+            try:
+                candidates.extend(self._llm.propose(task, assets, phase))
+            except Exception as exc:  # an LLM outage must never block deterministic planning
+                notes.append(f"LLM proposer skipped this cycle: {exc}")
         return Plan(candidates, notes)
 
     # -- phases --------------------------------------------------------------

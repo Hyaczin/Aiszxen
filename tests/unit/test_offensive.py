@@ -324,6 +324,31 @@ def test_harvest_credentials():
     assert {"username": "bob", "password": "hunter2"} in creds
 
 
+def test_llm_parse_json_candidates():
+    from aiszx.offensive.llm import LlmProposer
+    p = LlmProposer(_config().llm)
+    text = ('```json\n[{"type": "http_probe", "target": "http://x/", "payload": {}, '
+            '"rationale": "r", "confidence": "high"}]\n```')
+    cands = p._parse(text)
+    assert len(cands) == 1 and cands[0].type == "http_probe" and cands[0].source == "llm"
+
+
+def test_findings_gate_promotes_confirmed_assets():
+    from aiszx.assessment.model import CONFIRMED, HYPOTHESIS
+    from aiszx.offensive.findings import drafts_from_assets
+    assets = [
+        _asset("credential", "credential:ssh:10.10.10.5:admin",
+               {"username": "admin", "password": "secret", "host": "10.10.10.5",
+                "protocol": "ssh", "valid": True}),
+        _asset("vulnerability", "vuln:nuclei:x",
+               {"type": "nuclei", "template": "x", "name": "X", "severity": "info",
+                "url": "http://x/", "cve": None}),
+    ]
+    drafts = [d for d, _ in drafts_from_assets(assets)]
+    assert drafts[0].classification == CONFIRMED
+    assert drafts[1].classification == HYPOTHESIS
+
+
 def test_planner_enum_proposes_service_enum():
     svc = _asset("service", "10.10.10.5:22/tcp",
                  {"host": "10.10.10.5", "port": 22, "protocol": "tcp", "service": "ssh"})

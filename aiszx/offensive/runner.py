@@ -112,6 +112,10 @@ class OffensiveRunner:
         try:
             self._loop(task.id)
         finally:
+            try:
+                self._promote_findings(task)
+            except Exception as exc:  # promotion must never hide the task result
+                self.progress(f"[findings] promotion failed: {exc}")
             self.store.refresh_stats(task.id)
             if self._msf is not None:
                 self._msf.stop()
@@ -268,6 +272,18 @@ class OffensiveRunner:
             except (TypeError, ValueError):
                 pass
         return False
+
+    def _promote_findings(self, task: Task) -> int:
+        from aiszx.offensive.findings import drafts_from_assets
+
+        promoted = 0
+        for draft, asset in drafts_from_assets(self.store.assets(task.id)):
+            _, created = self.store.record_finding(task, draft, intent_id=asset.source_intent_id)
+            if created:
+                promoted += 1
+        if promoted:
+            self.progress(f"[findings] {promoted} new finding(s) promoted from confirmed assets")
+        return promoted
 
     def _engagement(self, task: Task) -> Engagement:
         row = self.db.query_one("SELECT * FROM engagements WHERE id = ?", (task.engagement_id,))

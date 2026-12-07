@@ -39,6 +39,8 @@ Needs Parrot Security OS and Python 3.11+. Details: [Installation](docs/INSTALLA
 
 Aiszxen assists a human tester. It automates the repetitive parts: target and scope bookkeeping, workspaces, reconnaissance, service enumeration, evidence handling and reporting. An optional goal-driven offensive subsystem (`offensive`) proposes bounded, validated actions — probing, enumeration, scanning and non-destructive checks — and never runs anything intrusive or destructive without your explicit approval.
 
+The offensive planner is **deterministic, not an LLM**: hand-written, scope-gated rules that yield the same plan for the same inputs, with every command re-checked against scope immediately before it runs. An optional LLM layer may *suggest* intents, but each suggestion still passes the same typed validator and approval gate — the model cannot execute anything on its own.
+
 ## Features
 
 - **Scope first.** Nothing is in scope until you add include rules, and exclusions always win. Every command is checked against scope right before it starts. → [Getting started](docs/usage/getting-started.md)
