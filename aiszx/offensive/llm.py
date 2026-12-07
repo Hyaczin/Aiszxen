@@ -29,7 +29,7 @@ def _chat(config: Any, system: str, user: str, *, max_tokens: int = 1000) -> str
         "max_tokens": max_tokens,
     }
     headers = {"Content-Type": "application/json"}
-    key = os.environ.get("OPENAI_API_KEY")
+    key = config.api_key or os.environ.get("OPENAI_API_KEY")
     if key:
         headers["Authorization"] = f"Bearer {key}"
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"), headers=headers, method="POST")

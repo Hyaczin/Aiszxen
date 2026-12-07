@@ -137,6 +137,7 @@ FRAMEWORK_SCHEMA: dict[str, Any] = {
             "max_proposals": int,
             "approval_enabled": bool,
             "approval_risk_ceiling": str,
+            "api_key": Optional(str),
         },
     },
 }
@@ -266,6 +267,7 @@ class OffensiveLlmConfig:
     max_proposals: int
     approval_enabled: bool
     approval_risk_ceiling: str
+    api_key: str | None
 
 
 @dataclass(frozen=True)

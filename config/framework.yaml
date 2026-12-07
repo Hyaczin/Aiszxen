@@ -138,6 +138,7 @@ offensive:
     max_proposals: 3
     approval_enabled: false          # let the LLM auto-approve intents at/below approval_risk_ceiling (intrusive/destructive always stay human)
     approval_risk_ceiling: active_noisy
+    api_key: null                    # set directly, or leave null and export OPENAI_API_KEY
 
 workspace:
   dir_mode: "0750"

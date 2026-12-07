@@ -56,7 +56,7 @@ def _config(**overrides) -> OffensiveConfig:
         lhost=None,
         lport=4444,
         msfrpc=OffensiveMsfrpcConfig("127.0.0.1", 55553, "msf", "aiszxen", 30),
-        llm=OffensiveLlmConfig(False, "", "https://api.openai.com/v1", 30, 3, False, "active_noisy"),
+        llm=OffensiveLlmConfig(False, "", "https://api.openai.com/v1", 30, 3, False, "active_noisy", None),
     )
     base.update(overrides)
     return OffensiveConfig(**base)
