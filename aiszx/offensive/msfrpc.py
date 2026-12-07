@@ -7,6 +7,7 @@ Metasploit 6.x (``auth.login`` returns a token sent back as ``Authorization: Bea
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import subprocess
 import time
@@ -18,6 +19,18 @@ from aiszx.core.errors import AiszxError
 
 class MsfRpcError(AiszxError):
     """msfrpcd is unreachable, misconfigured, or returned an error."""
+
+
+_DEFAULT_MSF_PASSWORDS = {"aiszxen", "aiszxen-rpc"}
+
+
+def _is_loopback(host: str) -> bool:
+    if host.lower() in ("localhost", "127.0.0.1", "::1"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def default_transport(url: str, payload: dict, headers: dict, timeout: float) -> dict:
@@ -107,12 +120,18 @@ class MsfRpcServer:
 
     def __init__(self, *, host: str = "127.0.0.1", port: int = 55553, user: str = "msf",
                  password: str = "aiszxen", msfrpcd: list[str] | None = None) -> None:
+        self._host = host
+        self._password = password
         self.client = MsfRpcClient(host=host, port=port, user=user, password=password)
         self._cmd = msfrpcd or ["msfrpcd", "-P", password, "-U", user, "-S",
                                 "-a", host, "-p", str(port)]
         self._proc: subprocess.Popen | None = None
 
     def start(self) -> MsfRpcClient:
+        if self._password in _DEFAULT_MSF_PASSWORDS and not _is_loopback(self._host):
+            raise MsfRpcError(
+                f"refusing to start msfrpcd on non-loopback {self._host!r} with a default password; "
+                "set offensive.msfrpc.password to a unique value before exposing msfrpcd beyond localhost")
         if self._proc is None:
             self._proc = subprocess.Popen(self._cmd, stdin=subprocess.DEVNULL,
                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

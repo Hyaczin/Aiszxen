@@ -205,6 +205,12 @@ def test_msfrpc_client_login_and_sessions():
     assert calls[0]["method"] == "auth.login"
 
 
+def test_msfrpc_refuses_default_password_on_non_loopback():
+    from aiszx.offensive.msfrpc import MsfRpcError, MsfRpcServer
+    with pytest.raises(MsfRpcError, match="default password"):
+        MsfRpcServer(host="0.0.0.0", password="aiszxen-rpc").start()
+
+
 def test_store_session_lifecycle(services, config, db):
     services["scope"].add(services["default"], "10.10.10.0/24")
     target = services["targets"].add("default", "10.10.10.5").target
