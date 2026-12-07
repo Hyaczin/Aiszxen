@@ -66,6 +66,7 @@ def _task(row) -> Task:
         owner_pid=row["owner_pid"], owner_host=row["owner_host"], pinned_address=row["pinned_address"],
         budget=_loads(row["budget_json"], {}), stats=_loads(row["stats_json"], {}),
         stop_requested=bool(row["stop_requested"]), stop_reason=row["stop_reason"], error=row["error"],
+        vhosts=_loads(row["vhosts_json"], []),
     )
 
 
@@ -109,17 +110,17 @@ class OffensiveStore:
     def create_task(self, *, engagement_id: str, target_id: str, target_name: str, goal: str,
                     objective: str, mode: str, phase: str, run_id: str, run_dir: str,
                     pinned_address: str | None, budget: dict[str, Any], owner_pid: int | None,
-                    owner_host: str | None) -> Task:
+                    owner_host: str | None, vhosts: list[str] | None = None) -> Task:
         now = iso()
         task_id = new_task_id()
         with self.db.transaction():
             self.db.execute(
                 "INSERT INTO offensive_tasks (id, engagement_id, target_id, target_name, goal, objective, mode,"
                 " phase, status, created_at, updated_at, started_at, run_id, run_dir, pinned_address, budget_json,"
-                " stats_json, owner_pid, owner_host) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'created', ?, ?, ?, ?, ?, ?, ?,"
-                " '{}', ?, ?)",
+                " stats_json, owner_pid, owner_host, vhosts_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'created', ?, ?,"
+                " ?, ?, ?, ?, ?, '{}', ?, ?, ?)",
                 (task_id, engagement_id, target_id, target_name, goal, objective, mode, phase, now, now, now,
-                 run_id, run_dir, pinned_address, _json(budget), owner_pid, owner_host),
+                 run_id, run_dir, pinned_address, _json(budget), owner_pid, owner_host, _json(vhosts or [])),
             )
             self.event(task_id, "task.created", f"task created in {mode} mode", context={
                 "goal": goal, "objective": objective, "phase": phase, "budget": budget,

@@ -57,19 +57,22 @@ class Planner:
     def _recon(self, task: Task, assets: dict[str, list[Asset]], notes: list[str]) -> list[IntentCandidate]:
         if assets.get("endpoint"):
             return []  # a baseline endpoint already exists; recon has nothing more to propose
-        # No endpoint rows yet: probe the conventional web roots once.
-        schemes = ["http", "https"]
-        host = task.pinned_address or task.target_name
-        if ":" in host and not host.startswith("["):
-            host = f"[{host}]"
+        # No endpoint rows yet: probe the conventional web roots once, plus any accepted vhosts.
+        hosts = [task.pinned_address or task.target_name]
+        for vhost in task.vhosts:
+            if vhost and vhost not in hosts:
+                hosts.append(vhost)
         notes.append("no endpoint assets yet; probing conventional web roots")
-        return [
-            IntentCandidate(
-                type="http_probe", target=f"{scheme}://{host}/", payload={}, confidence="high",
-                rationale=f"Establish the HTTP baseline for {scheme}://{host}/ before any active testing.",
-            )
-            for scheme in schemes
-        ]
+        candidates: list[IntentCandidate] = []
+        for host in hosts:
+            if ":" in host and not host.startswith("["):
+                host = f"[{host}]"
+            for scheme in ("http", "https"):
+                candidates.append(IntentCandidate(
+                    type="http_probe", target=f"{scheme}://{host}/", payload={}, confidence="high",
+                    rationale=f"Establish the HTTP baseline for {scheme}://{host}/ before any active testing.",
+                ))
+        return candidates
 
     def _enum(self, task: Task, assets: dict[str, list[Asset]], notes: list[str]) -> list[IntentCandidate]:
         endpoints = [a for a in assets.get("endpoint", []) if self._interesting(a)]

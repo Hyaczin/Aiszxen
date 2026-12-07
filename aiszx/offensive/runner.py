@@ -75,7 +75,8 @@ class OffensiveRunner:
                     objective: str = "web", mode: str = "assisted", phase: str = "recon",
                     budget: dict[str, Any] | None = None) -> Task:
         eng = self.app.engagements().get(engagement_slug)
-        target = self.app.targets().get(eng, target_raw)
+        mgr = self.app.targets()
+        target = mgr.get(eng, target_raw)
         validity = eng.validity()
         if validity != ACTIVE:
             raise ScopeError(f"engagement '{eng.slug}' is {validity}; testing is only allowed inside "
@@ -83,17 +84,18 @@ class OffensiveRunner:
         if self.config.require_authorisation_ref and not eng.authorisation_ref:
             raise AiszxError(f"engagement '{eng.slug}' has no authorisation reference; add one with "
                              "`engagement update` before running an offensive task")
-        decision = self.app.targets().decide(target)
+        decision = mgr.decide(target)
         if not decision.in_scope:
             raise ScopeError(f"{target.canonical} is not in scope ({'; '.join(decision.reasons)})")
         pinned = self._pinned_address(target)
+        vhosts = [name for name in mgr.vhost_names(target) if mgr.vhost_decision(target, name).in_scope]
         run = self.app.layout.create_target_run(eng.slug, target.slug)
         self._write_scope_record(run.path, eng, target, pinned, decision)
         run_dir = run.path.relative_to(self.app.config.data_dir).as_posix()
         return self.store.create_task(
             engagement_id=eng.id, target_id=target.id, target_name=target.canonical, goal=goal,
             objective=objective, mode=mode, phase=phase, run_id=run.run_id, run_dir=run_dir,
-            pinned_address=pinned, budget=budget or {}, owner_pid=None, owner_host=None,
+            pinned_address=pinned, budget=budget or {}, owner_pid=None, owner_host=None, vhosts=vhosts,
         )
 
     # -- execution -----------------------------------------------------------

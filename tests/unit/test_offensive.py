@@ -246,6 +246,13 @@ def test_planner_recon_proposes_web_roots():
     assert {c.target for c in plan.candidates} == {"http://10.10.10.5/", "https://10.10.10.5/"}
 
 
+def test_planner_recon_probes_accepted_vhosts():
+    plan = Planner(_config()).plan(_task(phase="recon", objective="web", vhosts=["era.htb"]), _FakeStore([]))
+    targets = {c.target for c in plan.candidates}
+    assert "http://era.htb/" in targets and "https://era.htb/" in targets
+    assert "http://10.10.10.5/" in targets  # the pinned IP root is still probed
+
+
 # -- store -------------------------------------------------------------------
 
 def test_store_task_intent_asset_lifecycle(services, config, db):

@@ -166,6 +166,7 @@ class Task:
     stop_requested: bool
     stop_reason: str | None
     error: str | None
+    vhosts: list[str] = field(default_factory=list)
 
 
 @dataclass
