@@ -1169,13 +1169,21 @@ def _hydra_password(text: str) -> str | None:
     return None
 
 
+def _safe_name(name: str) -> str:
+    """Reduce a target-controlled filename/share-name to a safe basename inside the artifact dir."""
+    base = name.replace("\\", "/").rstrip("/").split("/")[-1]
+    if base in ("", ".", ".."):
+        return "_"
+    return base
+
+
 def _ftp_harvest(ctx: ToolContext, host: str, out: Path, entries: list[str]) -> list[dict]:
     dl = out / "downloads"
     dl.mkdir(parents=True, exist_ok=True)
     creds: list[dict] = []
     seen: set[tuple[str, str]] = set()
     for name in entries[:50]:
-        path = dl / name.replace("/", "_").replace("\\", "_")
+        path = dl / _safe_name(name)
         r = ctx.run(Command(label="ftp_download", tool="curl",
                             argv=["-s", "--connect-timeout", "10", "--max-time", "30",
                                   "--user", "anonymous:anonymous", "-o", str(path),
@@ -1196,7 +1204,7 @@ def _smb_harvest(ctx: ToolContext, host: str, out: Path, shares: list[dict]) -> 
     seen: set[tuple[str, str]] = set()
     for share in shares[:10]:
         name = share["name"]
-        dl = out / "shares" / name.replace("/", "_")
+        dl = out / "shares" / _safe_name(name)
         dl.mkdir(parents=True, exist_ok=True)
         r = ctx.run(Command(label="smb_download", tool="smbclient",
                             argv=["-N", f"//{host}/{name}", "-c",
