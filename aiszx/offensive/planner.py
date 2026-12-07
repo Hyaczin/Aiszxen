@@ -48,35 +48,57 @@ class Planner:
             candidates = []
         if task.objective == "web":
             candidates = [c for c in candidates if c.type in
-                          ("http_probe", "content_discovery", "vuln_scan", "sqli_test", "cmd_injection_test",
-                           "exploit_check", "rce_command", "post_recon", "local_privesc_check",
-                           "reverse_shell", "post_session", "local_exploit")]
+                          ("port_scan", "http_probe", "content_discovery", "vuln_scan", "sqli_test",
+                           "cmd_injection_test", "exploit_check", "rce_command", "post_recon",
+                           "local_privesc_check", "reverse_shell", "post_session", "local_exploit")]
         return Plan(candidates, notes)
 
     # -- phases --------------------------------------------------------------
     def _recon(self, task: Task, assets: dict[str, list[Asset]], notes: list[str]) -> list[IntentCandidate]:
-        if assets.get("endpoint"):
-            return []  # a baseline endpoint already exists; recon has nothing more to propose
-        # No endpoint rows yet: probe the conventional web roots once, plus any accepted vhosts.
-        hosts = [task.pinned_address or task.target_name]
-        for vhost in task.vhosts:
-            if vhost and vhost not in hosts:
-                hosts.append(vhost)
-        notes.append("no endpoint assets yet; probing conventional web roots")
         candidates: list[IntentCandidate] = []
-        for host in hosts:
-            if ":" in host and not host.startswith("["):
-                host = f"[{host}]"
-            for scheme in ("http", "https"):
-                candidates.append(IntentCandidate(
-                    type="http_probe", target=f"{scheme}://{host}/", payload={}, confidence="high",
-                    rationale=f"Establish the HTTP baseline for {scheme}://{host}/ before any active testing.",
-                ))
+        primary = task.pinned_address or task.target_name
+        if not assets.get("service"):
+            candidates.append(IntentCandidate(
+                type="port_scan", target=primary, payload={}, confidence="high",
+                rationale=f"Map the open TCP surface of {primary} before service-specific enumeration.",
+            ))
+        if not assets.get("endpoint"):
+            hosts = [primary]
+            for vhost in task.vhosts:
+                if vhost and vhost not in hosts:
+                    hosts.append(vhost)
+            notes.append("no endpoint assets yet; probing conventional web roots")
+            for host in hosts:
+                if ":" in host and not host.startswith("["):
+                    host = f"[{host}]"
+                for scheme in ("http", "https"):
+                    candidates.append(IntentCandidate(
+                        type="http_probe", target=f"{scheme}://{host}/", payload={}, confidence="high",
+                        rationale=f"Establish the HTTP baseline for {scheme}://{host}/ before any active testing.",
+                    ))
         return candidates
 
     def _enum(self, task: Task, assets: dict[str, list[Asset]], notes: list[str]) -> list[IntentCandidate]:
-        endpoints = [a for a in assets.get("endpoint", []) if self._interesting(a)]
         candidates: list[IntentCandidate] = []
+        # Service-specific enumeration driven by the port scan's `service` assets.
+        for svc in assets.get("service", []):
+            port = svc.value.get("port")
+            name = (svc.value.get("service") or "").lower()
+            host = svc.value.get("host") or task.pinned_address or task.target_name
+            anchor = [self._anchor(svc)]
+            if port == 21 or name == "ftp":
+                candidates.append(IntentCandidate(
+                    type="ftp_enum", target=f"{host}:{port}", payload={}, confidence="medium",
+                    rationale=f"Check {host}:{port} for anonymous FTP access.", anchors=anchor))
+            elif port == 445 or name in ("smb", "microsoft-ds", "netbios-ssn", "samba"):
+                candidates.append(IntentCandidate(
+                    type="smb_enum", target=host, payload={}, confidence="medium",
+                    rationale=f"List SMB shares on {host}:{port} anonymously.", anchors=anchor))
+            elif port == 161 or name == "snmp":
+                candidates.append(IntentCandidate(
+                    type="snmp_enum", target=f"{host}:{port}", payload={}, confidence="medium",
+                    rationale=f"Walk the public SNMP community on {host}:{port}.", anchors=anchor))
+        endpoints = [a for a in assets.get("endpoint", []) if self._interesting(a)]
         for asset in endpoints[:5]:
             url = asset.value.get("url") or ""
             anchor = [self._anchor(asset)]
@@ -103,7 +125,7 @@ class Planner:
                     anchors=anchor,
                 ))
         if not candidates:
-            notes.append("no eligible web endpoints for enumeration")
+            notes.append("no eligible services or web endpoints for enumeration")
         return candidates
 
     def _attack(self, task: Task, assets: dict[str, list[Asset]], notes: list[str]) -> list[IntentCandidate]:

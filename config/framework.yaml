@@ -79,10 +79,14 @@ offensive:
     max_concurrent_workers: 2
     max_attempts: 2
   timeouts:
+    port_scan: 600
     http_probe: 30
     content_discovery: 600
     vuln_scan: 900
     sqli_test: 600
+    ftp_enum: 90
+    smb_enum: 90
+    snmp_enum: 90
     exploit_check: 180
     exploit_run: 300
     credential_validation: 120

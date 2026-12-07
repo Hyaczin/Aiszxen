@@ -252,8 +252,8 @@ class _FakeStore:
 
 def test_planner_recon_proposes_web_roots():
     plan = Planner(_config()).plan(_task(phase="recon", objective="web"), _FakeStore([]))
-    assert [c.type for c in plan.candidates] == ["http_probe", "http_probe"]
-    assert {c.target for c in plan.candidates} == {"http://10.10.10.5/", "https://10.10.10.5/"}
+    assert [c.type for c in plan.candidates] == ["port_scan", "http_probe", "http_probe"]
+    assert {c.target for c in plan.candidates} == {"10.10.10.5", "http://10.10.10.5/", "https://10.10.10.5/"}
 
 
 def test_planner_recon_probes_accepted_vhosts():
@@ -261,6 +261,34 @@ def test_planner_recon_probes_accepted_vhosts():
     targets = {c.target for c in plan.candidates}
     assert "http://era.htb/" in targets and "https://era.htb/" in targets
     assert "http://10.10.10.5/" in targets  # the pinned IP root is still probed
+
+
+def _asset(kind, key, value):
+    from aiszx.offensive.models import Asset
+    return Asset(id=f"a-{kind}-{key}", task_id="t", kind=kind, key=key, value=value,
+                 source_intent_id=None, confidence="high", sensitive=False,
+                 first_seen_at="2024-01-01T00:00:00Z", last_seen_at="2024-01-01T00:00:00Z")
+
+
+def test_planner_recon_proposes_port_scan():
+    plan = Planner(_config()).plan(_task(phase="recon", objective="full"), _FakeStore([]))
+    assert plan.candidates[0].type == "port_scan" and plan.candidates[0].target == "10.10.10.5"
+
+
+def test_planner_enum_proposes_service_enumeration():
+    svc = _asset("service", "10.10.10.5:21/tcp",
+                 {"host": "10.10.10.5", "port": 21, "protocol": "tcp", "service": "ftp",
+                  "product": "vsftpd", "version": "3.0.5"})
+    plan = Planner(_config()).plan(_task(phase="enum", objective="full"), _FakeStore([svc]))
+    ftp = next(c for c in plan.candidates if c.type == "ftp_enum")
+    assert ftp.target == "10.10.10.5:21"
+
+
+def test_planner_web_objective_filters_service_enum():
+    svc = _asset("service", "10.10.10.5:21/tcp",
+                 {"host": "10.10.10.5", "port": 21, "protocol": "tcp", "service": "ftp"})
+    plan = Planner(_config()).plan(_task(phase="enum", objective="web"), _FakeStore([svc]))
+    assert all(c.type != "ftp_enum" for c in plan.candidates)
 
 
 # -- store -------------------------------------------------------------------

@@ -123,7 +123,8 @@ class IntentValidator:
             return self._url(raw)
         if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec",
                            "kerberoast", "pass_the_hash", "dcsync",
-                           "reverse_shell", "post_session", "local_exploit"):
+                           "reverse_shell", "post_session", "local_exploit",
+                           "port_scan", "ftp_enum", "smb_enum", "snmp_enum"):
             return self._hostport(raw)
         raise IntentRejected(f"no target validator for {intent_type}")
 
@@ -225,6 +226,9 @@ class IntentValidator:
             self._keys(payload, set())
             return {}
         if intent_type == "content_discovery":
+            self._keys(payload, set())
+            return {}
+        if intent_type in ("port_scan", "ftp_enum", "smb_enum", "snmp_enum"):
             self._keys(payload, set())
             return {}
         if intent_type == "vuln_scan":

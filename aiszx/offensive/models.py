@@ -85,12 +85,20 @@ class IntentTypeSpec:
 
 INTENT_TYPES: dict[str, IntentTypeSpec] = {
     spec.name: spec for spec in (
+        IntentTypeSpec("port_scan", "recon", "active_noisy", "nmap",
+                       "TCP port scan with service/version detection to map the target's open surface."),
         IntentTypeSpec("http_probe", "recon", "active_safe", "curl",
                        "Fetch a URL with curl, record status/headers/body and discover links and forms."),
         IntentTypeSpec("content_discovery", "enum", "active_noisy", "ffuf",
                        "Directory and file discovery against a web root with a bounded wordlist."),
         IntentTypeSpec("vuln_scan", "enum", "active_noisy", "nuclei",
                        "Run selected nuclei templates against a URL; raw matches become candidate findings."),
+        IntentTypeSpec("ftp_enum", "enum", "active_noisy", "curl",
+                       "Attempt anonymous FTP login and list the top-level directory."),
+        IntentTypeSpec("smb_enum", "enum", "active_noisy", "smbclient",
+                       "List SMB shares anonymously (no credentials)."),
+        IntentTypeSpec("snmp_enum", "enum", "active_noisy", "snmpwalk",
+                       "Walk the public SNMP community string for basic system information."),
         IntentTypeSpec("sqli_test", "attack", "active_noisy", "sqlmap",
                        "Bounded sqlmap request testing (never dumps data)."),
         IntentTypeSpec("cmd_injection_test", "attack", "active_noisy", "commix",

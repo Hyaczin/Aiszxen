@@ -16,6 +16,7 @@ from aiszx.modules.base import Command
 from aiszx.offensive.intents import IntentError
 from aiszx.offensive.models import AssetCandidate, Intent, IntentFact
 from aiszx.offensive.tools.base import ToolContext, ToolOutcome, parse_json_lines
+from aiszx.parsers.nmap_xml import NmapService, parse_nmap_xml_file
 
 SAFE_EXEC_COMMANDS = ("id", "whoami", "hostname")
 
@@ -29,6 +30,10 @@ def execute(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     """
     handler = {
         "http_probe": http_probe,
+        "port_scan": port_scan,
+        "ftp_enum": ftp_enum,
+        "smb_enum": smb_enum,
+        "snmp_enum": snmp_enum,
         "content_discovery": content_discovery,
         "vuln_scan": vuln_scan,
         "sqli_test": sqli_test,
@@ -101,6 +106,137 @@ def http_probe(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         result.limitations.append(f"redirect to {location} not followed (keeps execution inside the checked host)")
     result.artifacts = {"status": status, "content_type": content_type, "title": title,
                         "headers": headers.name, "body": body.name}
+    return result
+
+
+# -- service discovery & enumeration -----------------------------------------
+def port_scan(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    host = intent.target
+    out = ctx.artifact_dir(intent)
+    xml = out / "nmap.xml"
+    cmd = Command(
+        label="port_scan", tool="nmap",
+        argv=["-Pn", "-sT", "-sV", "-p-", "--min-rate", "1000", "--max-retries", "1",
+              "--open", "-oX", str(xml), "-oN", str(out / "nmap.txt"), host],
+        targets=[_bare_host(host)],
+        timeout=ctx.app.config.offensive.timeouts.get("port_scan", 600),
+    )
+    result = ctx.run(cmd, out_dir=out)
+    if not result.succeeded:
+        return result
+    run = parse_nmap_xml_file(xml)
+    if run.parse_error:
+        result.limitations.append(f"nmap output could not be fully parsed: {run.parse_error}")
+    open_ports: list[dict] = []
+    seen: set[str] = set()
+    for h in run.hosts:
+        address = h.address or host
+        for port in h.ports:
+            if port.state != "open":
+                continue
+            svc = port.service or NmapService()
+            key = f"{address}:{port.port}/{port.protocol}"
+            if key in seen:
+                continue
+            seen.add(key)
+            value = {"host": address, "port": port.port, "protocol": port.protocol,
+                     "state": port.state, "service": svc.name, "product": svc.product,
+                     "version": svc.version, "extrainfo": svc.extrainfo}
+            open_ports.append(value)
+            result.assets.append(AssetCandidate("service", key, value))
+    result.summary = f"port scan on {host}: {len(open_ports)} open TCP port(s)"
+    result.facts.append(IntentFact("service.discovered", {"host": host, "ports": open_ports}, "port_scan"))
+    result.artifacts = {"open_ports": len(open_ports), "results": xml.name}
+    if not open_ports:
+        result.limitations.append("no open TCP ports detected (host may filter connect probes)")
+    return result
+
+
+def ftp_enum(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    host = intent.target
+    out = ctx.artifact_dir(intent)
+    listing = out / "ftp-listing.txt"
+    url = f"ftp://{host}/"
+    cmd = Command(
+        label="ftp_enum", tool="curl",
+        argv=["-s", "--connect-timeout", "10", "--max-time", "30",
+              "--user", "anonymous:anonymous", "--list-only", "-o", str(listing), url],
+        targets=[_bare_host(host)],
+        timeout=ctx.app.config.offensive.timeouts.get("ftp_enum", 90),
+    )
+    result = ctx.run(cmd, out_dir=out)
+    if result.exit_code == 67:  # curl: FTP login denied
+        result.status = "ok"
+        result.summary = f"anonymous FTP on {host} not permitted"
+        result.limitations.append("anonymous access is disabled; authenticated FTP needs credentials not available to the planner")
+        result.artifacts = {"allowed": False}
+        return result
+    if not result.succeeded:
+        return result
+    text = ctx.read_text(listing, 512_000)
+    entries = _ftp_entries(text)
+    value = {"type": "ftp_anonymous", "host": host, "allowed": True, "entries": entries}
+    result.assets.append(AssetCandidate("finding", f"ftp:anonymous:{host}", value))
+    result.facts.append(IntentFact("ftp.anonymous", value, "ftp_enum"))
+    result.summary = f"anonymous FTP on {host}: {len(entries)} entrie(s) listed"
+    result.artifacts = {"allowed": True, "entries": len(entries), "results": listing.name}
+    return result
+
+
+def smb_enum(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    host = _bare_host(intent.target)
+    out = ctx.artifact_dir(intent)
+    cmd = Command(
+        label="smb_enum", tool="smbclient",
+        argv=["-N", "-L", f"//{host}", "-g"],
+        targets=[host],
+        timeout=ctx.app.config.offensive.timeouts.get("smb_enum", 90),
+    )
+    result = ctx.run(cmd, out_dir=out)
+    if result.status in ("unavailable", "timeout", "cancelled", "scope"):
+        return result
+    if not result.succeeded:
+        result.status = "ok"
+        result.summary = f"SMB share listing on {host} failed (no anonymous access?)"
+        result.limitations.append("anonymous/guest SMB access is not available")
+        result.artifacts = {"shares": 0}
+        return result
+    text = ctx.read_text(result.stdout_path, 512_000) + "\n" + ctx.read_text(result.stderr_path, 128_000)
+    shares = _smb_shares(text)
+    value = {"type": "smb_anonymous", "host": host, "shares": shares}
+    result.assets.append(AssetCandidate("finding", f"smb:shares:{host}", value))
+    result.facts.append(IntentFact("smb.shares", value, "smb_enum"))
+    result.summary = f"SMB shares on {host}: {len(shares)} listed"
+    result.artifacts = {"shares": len(shares)}
+    if not shares:
+        result.limitations.append("no non-administrative shares exposed anonymously")
+    return result
+
+
+def snmp_enum(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    host = _bare_host(intent.target)
+    out = ctx.artifact_dir(intent)
+    cmd = Command(
+        label="snmp_enum", tool="snmpwalk",
+        argv=["-v", "2c", "-c", "public", host, "1.3.6.1.2.1.1.1.0"],
+        targets=[host],
+        timeout=ctx.app.config.offensive.timeouts.get("snmp_enum", 90),
+    )
+    result = ctx.run(cmd, out_dir=out)
+    if result.status in ("unavailable", "timeout", "cancelled", "scope"):
+        return result
+    if not result.succeeded:
+        result.status = "ok"
+        result.summary = f"SNMP walk on {host} returned nothing"
+        result.limitations.append("the public community string did not respond")
+        result.artifacts = {"responded": False}
+        return result
+    text = ctx.read_text(result.stdout_path, 64_000)
+    value = {"type": "snmp_public", "host": host, "sysdescr": text.strip()[:2000]}
+    result.assets.append(AssetCandidate("finding", f"snmp:public:{host}", value))
+    result.facts.append(IntentFact("snmp.public", value, "snmp_enum"))
+    result.summary = f"SNMP public community on {host} responded"
+    result.artifacts = {"responded": True}
     return result
 
 
@@ -715,6 +851,25 @@ def _bare_host(value: str) -> str:
         if port.isdigit():
             return host
     return value
+
+
+def _ftp_entries(text: str) -> list[str]:
+    return [ln.split()[-1] for ln in text.splitlines() if ln.strip()]
+
+
+def _smb_shares(text: str) -> list[dict]:
+    shares = []
+    for line in text.splitlines():
+        if "|" not in line:
+            continue
+        parts = line.split("|")
+        if len(parts) < 2 or parts[0] in ("Sharename", "---------"):
+            continue
+        name, typ = parts[0].strip(), parts[1].strip()
+        if name == "IPC$" or name.endswith("$"):
+            continue
+        shares.append({"name": name, "type": typ})
+    return shares
 
 
 def _wordlists(ctx: ToolContext) -> list[Path]:

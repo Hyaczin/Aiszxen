@@ -27,8 +27,8 @@ def register(sub: argparse._SubParsersAction, common: argparse.ArgumentParser) -
     r = osub.add_parser("run", parents=[common], help="create and run an offensive task against a target")
     r.add_argument("target")
     r.add_argument("--goal", required=True, help="what this task must establish (free text)")
-    r.add_argument("--objective", choices=("web", "full", "credentials", "ad", "custom"), default="web",
-                   help="narrow the planner's objective (default: web)")
+    r.add_argument("--objective", choices=("web", "full", "credentials", "ad", "custom"), default="full",
+                   help="narrow the planner's objective (default: full — end-to-end blackbox)")
     r.add_argument("--mode", choices=("assisted", "semi_auto", "auto"), default="assisted",
                    help="approval policy (default: assisted — every action needs your decision)")
     r.set_defaults(handler=cmd_run)
