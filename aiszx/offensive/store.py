@@ -14,6 +14,7 @@ from typing import Any, Iterable
 
 from aiszx.assessment.model import FindingDraft, finding_id
 from aiszx.core.fsutil import is_within
+from aiszx.core.ids import new_id
 from datetime import datetime, timedelta, timezone
 
 from aiszx.core.timeutil import iso
@@ -576,6 +577,44 @@ class OffensiveStore:
         if row and row["origin_ref"]:
             self.add_node(row["task_id"], f"finding:{finding_id_value}", "finding", finding_id_value,
                           row["title"], state=state)
+
+    # -- credentials (operator-supplied, for authenticated scanning) ---------
+    def add_credential(self, target_id: str, protocol: str, username: str, password: str) -> bool:
+        """Add or update an operator-supplied credential. Returns True if newly created."""
+        now = iso()
+        with self.db.transaction():
+            row = self.db.query_one(
+                "SELECT id FROM offensive_credentials WHERE target_id = ? AND protocol = ? AND username = ?",
+                (target_id, protocol, username))
+            if row is None:
+                self.db.execute(
+                    "INSERT INTO offensive_credentials (id, target_id, protocol, username, password, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (new_id(), target_id, protocol, username, password, now, now))
+                return True
+            self.db.execute(
+                "UPDATE offensive_credentials SET password = ?, updated_at = ? WHERE id = ?",
+                (password, now, row["id"]))
+            return False
+
+    def credentials_for(self, target_id: str) -> list[dict[str, str]]:
+        rows = self.db.query(
+            "SELECT protocol, username, password FROM offensive_credentials WHERE target_id = ?"
+            " ORDER BY protocol, username", (target_id,))
+        return [dict(r) for r in rows]
+
+    def list_credentials(self, target_id: str) -> list[dict[str, str]]:
+        rows = self.db.query(
+            "SELECT protocol, username, created_at, updated_at FROM offensive_credentials WHERE target_id = ?"
+            " ORDER BY protocol, username", (target_id,))
+        return [dict(r) for r in rows]
+
+    def remove_credential(self, target_id: str, protocol: str, username: str) -> bool:
+        with self.db.transaction():
+            cur = self.db.execute(
+                "DELETE FROM offensive_credentials WHERE target_id = ? AND protocol = ? AND username = ?",
+                (target_id, protocol, username))
+            return cur.rowcount > 0
 
     # -- exploration graph ---------------------------------------------------
     def add_node(self, task_id: str, node_id: str, kind: str, ref_id: str | None, label: str, *,

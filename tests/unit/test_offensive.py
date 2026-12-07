@@ -246,11 +246,15 @@ def _task(**overrides) -> Task:
 
 
 class _FakeStore:
-    def __init__(self, assets: list) -> None:
+    def __init__(self, assets: list, credentials: list | None = None) -> None:
         self._assets = assets
+        self._credentials = credentials or []
 
     def assets(self, task_id: str) -> list:
         return self._assets
+
+    def credentials_for(self, target_id: str) -> list:
+        return self._credentials
 
 
 def test_planner_recon_proposes_web_roots():
@@ -338,6 +342,25 @@ def test_llm_approver_decide():
     assert LlmApprover._decide("APPROVE — in scope and benign") is True
     assert LlmApprover._decide("DENY — out of scope") is False
     assert LlmApprover._decide("") is False
+
+
+def test_planner_proposes_authenticated_scan_with_credentials():
+    wall = _asset("auth_required", "auth:http:http://x/admin",
+                  {"service": "http", "url": "http://x/admin", "reason": "HTTP 401"})
+    cred = {"protocol": "http", "username": "admin", "password": "secret"}
+    plan = Planner(_config()).plan(_task(phase="enum", objective="web"), _FakeStore([wall], [cred]))
+    scan = next(c for c in plan.candidates if c.type == "authenticated_scan")
+    assert scan.target == "http://x/admin" and scan.payload["username"] == "admin"
+
+
+def test_store_credential_lifecycle(services, config, db):
+    services["scope"].add(services["default"], "10.10.10.0/24")
+    target = services["targets"].add("default", "10.10.10.5").target
+    store = OffensiveStore(db, config.data_dir)
+    assert store.add_credential(target.id, "http", "admin", "secret") is True
+    assert store.add_credential(target.id, "http", "admin", "new") is False  # update, not insert
+    assert store.credentials_for(target.id) == [{"protocol": "http", "username": "admin", "password": "new"}]
+    assert store.remove_credential(target.id, "http", "admin") is True
 
 
 def test_findings_gate_promotes_confirmed_assets():

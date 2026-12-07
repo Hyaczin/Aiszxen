@@ -53,6 +53,7 @@ def execute(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         "exploit_run": exploit_run,
         "credential_validation": credential_validation,
         "bruteforce": bruteforce,
+        "authenticated_scan": authenticated_scan,
         "lateral_exec": lateral_exec,
         "kerberoast": kerberoast,
         "pass_the_hash": pass_the_hash,
@@ -110,6 +111,10 @@ def http_probe(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     result.summary = f"HTTP {status or '?'} {content_type or ''} {('title=' + title) if title else ''}".strip()
     result.facts.append(IntentFact("http.status", value, "http_probe"))
     result.assets.append(AssetCandidate("endpoint", effective or url, value))
+    if status in (401, 403) or (status and 300 <= status < 400 and location and "login" in location.lower()):
+        result.assets.append(AssetCandidate("auth_required", f"auth:http:{effective or url}",
+                                            {"service": "http", "url": effective or url,
+                                             "reason": f"HTTP {status}" if status in (401, 403) else "login redirect"}))
     base_host = urlparse(effective or url).hostname
     for form in _extract_forms(body_text, effective or url)[:10]:
         result.assets.append(AssetCandidate("parameter", f"form:{form['url']}:{form['method'].lower()}", form))
@@ -189,6 +194,8 @@ def ftp_enum(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         result.summary = f"anonymous FTP on {host} not permitted"
         result.limitations.append("anonymous access is disabled; authenticated FTP needs credentials not available to the planner")
         result.artifacts = {"allowed": False}
+        result.assets.append(AssetCandidate("auth_required", f"auth:ftp:{host}",
+                                            {"service": "ftp", "host": host, "reason": "anonymous denied"}))
         return result
     if not result.succeeded:
         return result
@@ -227,6 +234,8 @@ def smb_enum(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         result.summary = f"SMB share listing on {host} failed (no anonymous access?)"
         result.limitations.append("anonymous/guest SMB access is not available")
         result.artifacts = {"shares": 0}
+        result.assets.append(AssetCandidate("auth_required", f"auth:smb:{host}",
+                                            {"service": "smb", "host": host, "reason": "no anonymous access"}))
         return result
     text = ctx.read_text(result.stdout_path, 512_000) + "\n" + ctx.read_text(result.stderr_path, 128_000)
     shares = _smb_shares(text)
@@ -718,6 +727,45 @@ def bruteforce(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     else:
         result.summary = f"brute force ({username} over {protocol} on {host}): no password found"
     result.artifacts = {"found": bool(found)}
+    return result
+
+
+def authenticated_scan(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    url = intent.target
+    username = intent.payload.get("username")
+    password = intent.payload.get("password")
+    out = ctx.artifact_dir(intent)
+    wordlists = _wordlists(ctx)
+    if not wordlists:
+        return ToolOutcome(status="failed", summary="no content-discovery wordlist found",
+                           error="set offensive.wordlist or install a wordlist", limitations=["no authenticated scan ran"])
+    host = urlparse(url).hostname or url
+    wordlist = wordlists[0]
+    results = out / "gobuster-auth.txt"
+    cmd = Command(label="authenticated_scan", tool="gobuster",
+                  argv=["dir", "-u", url, "-w", str(wordlist), "-U", username, "-P", password,
+                        "-q", "-k", "--no-error", "-t", "10", "--timeout", "10s", "-o", str(results)],
+                  targets=[host], redact=[password],
+                  timeout=ctx.app.config.offensive.timeouts.get("authenticated_scan", 600))
+    result = ctx.run(cmd, out_dir=out)
+    if not result.succeeded:
+        result.status = "ok"
+        result.summary = f"authenticated scan on {url} returned nothing (credentials may be invalid)"
+        result.limitations.append("the supplied credentials did not unlock additional content")
+        result.artifacts = {"count": 0}
+        result.sensitive = True
+        return result
+    text = ctx.read_text(results, 1_000_000)
+    found = _parse_gobuster(text)
+    for item in found:
+        full = url.rstrip("/") + item["path"]
+        result.assets.append(AssetCandidate("endpoint", full, {
+            "url": full, "status": item["status"], "size": item["size"], "authenticated": True}))
+    result.summary = f"authenticated content discovery on {url}: {len(found)} path(s)"
+    result.facts.append(IntentFact("auth.scan", {"url": url, "count": len(found), "paths": found[:500]},
+                                   "authenticated_scan"))
+    result.artifacts = {"count": len(found), "results": results.name}
+    result.sensitive = True
     return result
 
 

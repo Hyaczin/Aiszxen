@@ -65,11 +65,13 @@ class Planner:
             candidates = self._post(task, by_kind, notes)
         else:
             candidates = []
+        candidates += self._authenticated(task, by_kind, store)
         if task.objective == "web":
             candidates = [c for c in candidates if c.type in
                           ("port_scan", "http_probe", "content_discovery", "vuln_scan", "sqli_test",
                            "cmd_injection_test", "exploit_check", "rce_command", "post_recon",
-                           "local_privesc_check", "reverse_shell", "post_session", "local_exploit")]
+                           "local_privesc_check", "reverse_shell", "post_session", "local_exploit",
+                           "authenticated_scan")]
         if self._llm.enabled:
             try:
                 candidates.extend(self._llm.propose(task, assets, phase))
@@ -366,6 +368,40 @@ class Planner:
     def _anchor(asset: Asset) -> str:
         """The exploration-graph node id for an asset; anchors must match what ``OffensiveStore.add_asset`` creates."""
         return f"asset:{asset.kind}:{asset.key}"
+
+    def _authenticated(self, task: Task, assets: dict[str, list[Asset]], store) -> list[IntentCandidate]:
+        candidates: list[IntentCandidate] = []
+        walls = {a.value.get("service") for a in assets.get("auth_required", [])}
+        if not walls:
+            return candidates
+        creds = store.credentials_for(task.target_id)
+        if not creds:
+            return candidates
+        host = task.pinned_address or task.target_name
+        for cred in creds:
+            proto = cred["protocol"]
+            if proto not in walls:
+                continue
+            if proto == "http":
+                for wall in assets.get("auth_required", []):
+                    url = wall.value.get("url")
+                    if not url or wall.value.get("service") != "http":
+                        continue
+                    candidates.append(IntentCandidate(
+                        type="authenticated_scan", target=url,
+                        payload={"protocol": "http", "username": cred["username"], "password": cred["password"]},
+                        confidence="medium",
+                        rationale=f"Re-scan {url} with the supplied HTTP credential {cred['username']}.",
+                        anchors=[self._anchor(wall)],
+                    ))
+            else:
+                candidates.append(IntentCandidate(
+                    type="credential_validation", target=host,
+                    payload={"protocol": proto, "username": cred["username"], "password": cred["password"], "domain": ""},
+                    confidence="medium",
+                    rationale=f"Validate the supplied {proto} credential {cred['username']} against the authenticated surface on {host}.",
+                ))
+        return candidates
 
     @staticmethod
     def _interesting(asset: Asset) -> bool:

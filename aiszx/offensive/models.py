@@ -135,6 +135,8 @@ INTENT_TYPES: dict[str, IntentTypeSpec] = {
         IntentTypeSpec("bruteforce", "attack", "intrusive", "hydra",
                        "Password-guessing brute force against one service (high lockout/DoS risk).",
                        enabled_setting="allow_bruteforce"),
+        IntentTypeSpec("authenticated_scan", "enum", "active_noisy", "gobuster",
+                       "Re-run content discovery against an authenticated web surface with supplied HTTP basic-auth credentials."),
         IntentTypeSpec("lateral_exec", "post", "intrusive", "nxc",
                        "Execute an allow-listed read-only command with validated credentials.",
                        enabled_setting="allow_post_exploitation"),

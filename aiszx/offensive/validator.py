@@ -121,7 +121,8 @@ class IntentValidator:
         if not raw or len(raw) > 2048 or CONTROL.search(raw):
             raise IntentRejected("target is empty, too long or contains control characters")
         if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
-                           "cmd_injection_test", "rce_command", "post_recon", "local_privesc_check"):
+                           "cmd_injection_test", "rce_command", "post_recon", "local_privesc_check",
+                           "authenticated_scan"):
             return self._url(raw)
         if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec",
                            "kerberoast", "pass_the_hash", "dcsync",
@@ -257,6 +258,18 @@ class IntentValidator:
             if not isinstance(wordlist, str) or not wordlist.strip():
                 raise IntentRejected("bruteforce wordlist must be a file path")
             return {"protocol": protocol, "username": username, "wordlist": wordlist.strip()}
+        if intent_type == "authenticated_scan":
+            self._keys(payload, {"protocol", "username", "password"})
+            protocol = str(payload.get("protocol", "http")).lower()
+            if protocol != "http":
+                raise IntentRejected("authenticated_scan protocol must be http")
+            username = payload.get("username")
+            if not isinstance(username, str) or not SAFE_USER.fullmatch(username):
+                raise IntentRejected("authenticated_scan username is invalid")
+            password = payload.get("password")
+            if not isinstance(password, str) or not password or CONTROL.search(password):
+                raise IntentRejected("authenticated_scan password is invalid")
+            return {"protocol": "http", "username": username, "password": password}
         if intent_type == "vuln_scan":
             self._keys(payload, {"severities"})
             severities = payload.get("severities", list(self.config.nuclei_severities))

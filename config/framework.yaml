@@ -85,6 +85,7 @@ offensive:
     - rdp_enum
     - rpc_enum
     - bruteforce
+    - authenticated_scan
   blocked_intent_types: [persistence]
   approvals:
     assisted: all                   # every action needs an explicit human decision
@@ -112,6 +113,7 @@ offensive:
     credential_validation: 120
     lateral_exec: 180
     persistence: 60
+    authenticated_scan: 600
   max_output_bytes: 5242880
   wordlist: null                    # null -> bundled minimal web-content list
   nuclei_templates: null            # null -> nuclei's installed default templates
