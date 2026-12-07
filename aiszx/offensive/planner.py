@@ -78,6 +78,16 @@ class Planner:
                 type="port_scan", target=primary, payload={}, confidence="high",
                 rationale=f"Map the open TCP surface of {primary} before service-specific enumeration.",
             ))
+        unprobed = [a for a in assets.get("endpoint", [])
+                    if a.value.get("discovered") == "link" and a.value.get("status") is None]
+        for asset in unprobed[:10]:
+            url = asset.value.get("url")
+            if url:
+                candidates.append(IntentCandidate(
+                    type="http_probe", target=url, payload={}, confidence="medium",
+                    rationale=f"Probe the linked page {url} for status and any forms.",
+                    anchors=[self._anchor(asset)],
+                ))
         if not assets.get("endpoint"):
             hosts = [primary]
             for vhost in task.vhosts:
@@ -145,6 +155,22 @@ class Planner:
                     rationale=f"Test the query parameters of {url} for command injection with a bounded request profile.",
                     anchors=anchor,
                 ))
+        for form in assets.get("parameter", [])[:10]:
+            url = form.value.get("url")
+            data = self._form_body(form.value)
+            if not url or not data:
+                continue
+            anchor = [self._anchor(form)]
+            candidates.append(IntentCandidate(
+                type="sqli_test", target=url, payload={"data": data, "technique": "B"}, confidence="low",
+                rationale=f"Test the form fields of {url} for SQL injection with a bounded request profile.",
+                anchors=anchor,
+            ))
+            candidates.append(IntentCandidate(
+                type="cmd_injection_test", target=url, payload={"data": data}, confidence="low",
+                rationale=f"Test the form fields of {url} for command injection with a bounded request profile.",
+                anchors=anchor,
+            ))
         if not candidates:
             notes.append("no eligible services or web endpoints for enumeration")
         return candidates
@@ -339,6 +365,10 @@ class Planner:
         ctype = (asset.value.get("content_type") or "").lower()
         return status in (200, 201, 204, 301, 302, 307, 308, 401, 403) and (
             not ctype or any(t in ctype for t in ("html", "text", "json", "xml", "javascript")))
+
+    @staticmethod
+    def _form_body(form: dict) -> str:
+        return "&".join(f"{f.get('name', '')}={i + 1}" for i, f in enumerate(form.get("fields", [])) if f.get("name"))
 
     # -- helpers -------------------------------------------------------------
     @staticmethod

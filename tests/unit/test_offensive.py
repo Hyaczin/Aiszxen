@@ -294,6 +294,28 @@ def test_planner_web_objective_filters_service_enum():
     assert all(c.type != "ftp_enum" for c in plan.candidates)
 
 
+def test_extract_forms_and_links():
+    from aiszx.offensive.tools.adapters import _extract_forms, _extract_links
+    body = ('<html><a href="/login">Login</a><form action="/auth" method="post">'
+            '<input name="username"><input type="password" name="password"></form></html>')
+    assert _extract_forms(body, "http://era.htb/") == [
+        {"url": "http://era.htb/auth", "method": "POST",
+         "fields": [{"name": "username"}, {"name": "password"}]},
+    ]
+    assert _extract_links(body, "http://era.htb/") == ["http://era.htb/login"]
+
+
+def test_planner_enum_proposes_form_tests():
+    form = _asset("parameter", "form:http://era.htb/auth:post",
+                  {"url": "http://era.htb/auth", "method": "POST",
+                   "fields": [{"name": "username"}, {"name": "password"}]})
+    plan = Planner(_config()).plan(_task(phase="enum", objective="web"), _FakeStore([form]))
+    types = [c.type for c in plan.candidates]
+    assert "sqli_test" in types and "cmd_injection_test" in types
+    sqli = next(c for c in plan.candidates if c.type == "sqli_test")
+    assert sqli.payload["data"] == "username=1&password=2"
+
+
 def test_harvest_credentials():
     from aiszx.offensive.tools.adapters import _harvest_credentials
     text = "user: admin\npassword: secret123\nlogin=bob pass=hunter2\nnothing here\n"

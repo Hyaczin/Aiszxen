@@ -9,7 +9,7 @@ from __future__ import annotations
 import html
 import re
 from pathlib import Path
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 from aiszx.core import paths
 from aiszx.modules.base import Command
@@ -110,6 +110,13 @@ def http_probe(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     result.summary = f"HTTP {status or '?'} {content_type or ''} {('title=' + title) if title else ''}".strip()
     result.facts.append(IntentFact("http.status", value, "http_probe"))
     result.assets.append(AssetCandidate("endpoint", effective or url, value))
+    base_host = urlparse(effective or url).hostname
+    for form in _extract_forms(body_text, effective or url)[:10]:
+        result.assets.append(AssetCandidate("parameter", f"form:{form['url']}:{form['method'].lower()}", form))
+    for link in _extract_links(body_text, effective or url)[:20]:
+        if urlparse(link).hostname != base_host:
+            continue  # stay on the checked host
+        result.assets.append(AssetCandidate("endpoint", link, {"url": link, "status": None, "discovered": "link"}))
     if server:
         result.assets.append(AssetCandidate("technology", f"technology:server:{server}", {"name": server, "source": "header"}))
     if powered:
@@ -466,13 +473,13 @@ def sqli_test(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     url = intent.target
     out = ctx.artifact_dir(intent)
     technique = intent.payload.get("technique") or "B"
-    cmd = Command(
-        label="sqli_test", tool="sqlmap",
-        argv=["-u", url, "--batch", "--smart", "--level=1", "--risk=1", "--threads=1",
-              "--timeout=10", "--retries=1", f"--technique={technique}", "--output-dir", str(out / "sqlmap")],
-        targets=[urlparse(url).hostname or url],
-        timeout=ctx.app.config.offensive.timeouts.get("sqli_test", 600),
-    )
+    argv = ["-u", url, "--batch", "--smart", "--level=1", "--risk=1", "--threads=1",
+            "--timeout=10", "--retries=1", f"--technique={technique}", "--output-dir", str(out / "sqlmap")]
+    if intent.payload.get("data"):
+        argv += ["--data", intent.payload["data"]]
+    cmd = Command(label="sqli_test", tool="sqlmap", argv=argv,
+                  targets=[urlparse(url).hostname or url],
+                  timeout=ctx.app.config.offensive.timeouts.get("sqli_test", 600))
     result = ctx.run(cmd, out_dir=out)
     if not result.succeeded:
         return result
@@ -1218,6 +1225,35 @@ def _header(text: str, name: str) -> str | None:
         if sep and key.strip().lower() == name:
             return value.strip()
     return None
+
+
+_FORM_RE = re.compile(r"(?is)<form\b[^>]*>(.*?)</form>")
+_ACTION_RE = re.compile(r"(?is)\baction\s*=\s*[\"']?([^\"'\s>]+)")
+_METHOD_RE = re.compile(r"(?is)\bmethod\s*=\s*[\"']?([a-z]+)")
+_INPUT_RE = re.compile(r"(?is)<(?:input|select|textarea|button)\b[^>]*\bname\s*=\s*[\"']([^\"']+)[\"']")
+_LINK_RE = re.compile(r"(?is)<a\b[^>]*\bhref\s*=\s*[\"']([^\"']+)[\"']")
+
+
+def _extract_forms(body: str, base_url: str) -> list[dict]:
+    forms = []
+    for m in _FORM_RE.finditer(body):
+        block = m.group(0)
+        action = _ACTION_RE.search(block)
+        method = _METHOD_RE.search(block)
+        fields = [{"name": fm.group(1)} for fm in _INPUT_RE.finditer(block)]
+        action_url = urljoin(base_url, action.group(1).strip()) if action else base_url
+        forms.append({"url": action_url, "method": (method.group(1) or "get").upper(), "fields": fields})
+    return forms
+
+
+def _extract_links(body: str, base_url: str) -> list[str]:
+    links = []
+    for m in _LINK_RE.finditer(body):
+        href = html.unescape(m.group(1)).strip()
+        if not href or href.lower().startswith(("#", "javascript:", "mailto:", "tel:", "data:")):
+            continue
+        links.append(urljoin(base_url, href))
+    return links
 
 
 def _title(text: str) -> str | None:
