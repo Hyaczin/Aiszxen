@@ -19,3 +19,4 @@
 | 15 | Offensive expansion: full-TCP port scan + per-service detect adapters (ftp/smb/snmp/ssh/ldap/mysql/nfs/redis/mongodb/smtp/mssql/rdp/rpc), credential harvesting/validation (incl. FTP/MySQL) with gated hydra brute-force, web form/link discovery feeding sqlmap/commix, and `target refresh` for re-leased box IPs | **done** |
 | 16 | Finding-verification gate (confirmed assets → shared `findings` with classification) and a constrained LLM intent proposer behind the validator | **done** |
 | 17 | Constrained LLM agent mode: LLM proposer + bounded LLM approver (`offensive.llm.approval_enabled` + `approval_risk_ceiling`); intrusive/destructive stay human | **done** |
+| 18 | Authenticated scanning: operator credential store (`credential add`), `auth_required` detection, `authenticated_scan` (HTTP basic-auth re-scan) + service credential validation | **done** |

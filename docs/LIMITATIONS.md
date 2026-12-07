@@ -7,7 +7,7 @@
 - **The engagement report is an overview.** `report --all` summarises every target and links to the target reports; it does not merge their full detail into one document.
 - **Coverage is per module unit.** It shows what Aiszxen ran and what it found, not what a manual tester checked, unless you record that with `coverage mark`.
 - **No PDF output.** Print the HTML report to PDF from a browser; the stylesheet has print rules.
-- **No authenticated enumeration.** SNMP needs community strings you configure. Using credentials you supply is planned as a separate milestone with its own safety design.
+- **Authenticated scanning is HTTP basic-auth + service credential validation only.** The `credential` store, `authenticated_scan` (gobuster basic-auth) and `credential_validation` (SMB/SSH/FTP/MySQL/LDAP/WinRM/MSSQL) cover operator-supplied credentials; richer auth (cookies/sessions/OAuth, Kerberos tickets, SNMP communities) is not yet wired.
 - **No user enumeration and no guessing** of any kind except host names under accepted domains (no Kerberos/RID user enumeration, no SNMP community or DNS subdomain brute force).
 - **Virtual-host discovery** is bounded by its wordlist; ffuf's auto-calibration and the catch-all filter can hide a real site that answers exactly like the default page.
 - **dnsrecon** needs version 1.0 or newer (for `--disable_check_recursion` / `--disable_check_bindversion`); older versions fail the unit with a clear message.

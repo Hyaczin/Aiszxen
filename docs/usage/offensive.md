@@ -66,6 +66,8 @@ python3 pentest.py -e htb-labs offensive continue OT-<id>
 
 **Brute force (opt-in).** With `offensive.allow_bruteforce: true` and a `bruteforce_wordlist`, the planner proposes hydra `bruteforce` against open ftp/ssh/smb/mysql services for the `bruteforce_users`. It is intrusive, prints a lockout/DoS disclaimer, and asks for a second confirmation before running.
 
+**Authenticated scanning.** Supply credentials per target with `credential add <target> <username> --protocol <smb|ssh|ftp|mysql|ldap|winrm|mssql|http>`. When recon detects an auth wall (HTTP 401/403/login, FTP anonymous denied, SMB no-null-session), the planner proposes `authenticated_scan` (HTTP basic-auth gobuster re-scan) or `credential_validation` for the matching service. Credentials are stored sensitive and never shown in listings or reports (`credential list` omits passwords).
+
 **LLM assist (optional, additive).** With `offensive.llm.enabled`, an OpenAI-compatible model *proposes* extra intents; with `offensive.llm.approval_enabled`, the same model *approves* intents at/below `approval_risk_ceiling` (default `active_noisy`). The deterministic planner still runs first, intrusive/destructive always stay human, and every suggestion/decision passes the validator and scope gate.
 
 **Post-exploitation.** A confirmed foothold (from `rce_command`) leads to `post_recon`, which runs a bounded batch of read-only enumeration commands (`id`, `uname`, `cat /etc/passwd`, `sudo -l`, `ip addr`, `ps aux`) through the foothold and records the results as a system asset and evidence. It is disabled by default and approval-gated via `offensive.allow_post_exploitation`.
