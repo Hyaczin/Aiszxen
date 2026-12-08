@@ -63,6 +63,7 @@ offensive:
     - vhost_discovery
     - upload_test
     - mimikatz_dump
+    - windows_privesc_check
     - exploit_check
     - exploit_run
     - rce_command
@@ -120,6 +121,7 @@ offensive:
     vhost_discovery: 300
     upload_test: 120
     mimikatz_dump: 180
+    windows_privesc_check: 180
     ftp_enum: 90
     smb_enum: 90
     snmp_enum: 90

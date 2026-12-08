@@ -334,6 +334,14 @@ class Planner:
                     rationale=f"Dump in-memory credentials from {host} with the validated SMB account {cred.value.get('username')}.",
                     anchors=[f"asset:credential:{cred.key}"],
                 ))
+                candidates.append(IntentCandidate(
+                    type="windows_privesc_check", target=host,
+                    payload={"username": cred.value.get("username"), "password": cred.value.get("password"),
+                             "domain": cred.value.get("domain", "")},
+                    confidence="medium",
+                    rationale=f"Check {host} for common Windows privilege-escalation misconfigurations.",
+                    anchors=[f"asset:credential:{cred.key}"],
+                ))
             domain = cred.value.get("domain", "")
             if domain:
                 candidates.append(IntentCandidate(

@@ -499,6 +499,17 @@ def test_validator_accepts_mimikatz_dump_when_enabled():
     assert out.risk == "intrusive" and out.approval_required is True
 
 
+def test_windows_privesc_flags():
+    from aiszx.offensive.tools.adapters import _windows_privesc_flags
+    text = ("Privilege Name  SeImpersonatePrivilege\n"
+            "Group Name  BUILTIN\\Administrators\n"
+            "AlwaysInstallElevated    REG_DWORD    0x1\n")
+    flags = _windows_privesc_flags(text)
+    assert "SeImpersonatePrivilege (token impersonation)" in flags
+    assert "AlwaysInstallElevated enabled" in flags
+    assert "member of BUILTIN\\Administrators" in flags
+
+
 def _asset(kind, key, value):
     from aiszx.offensive.models import Asset
     return Asset(id=f"a-{kind}-{key}", task_id="t", kind=kind, key=key, value=value,

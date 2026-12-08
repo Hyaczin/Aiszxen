@@ -129,7 +129,8 @@ class IntentValidator:
                            "kerberoast", "pass_the_hash", "dcsync",
                            "reverse_shell", "post_session", "local_exploit",
                            "port_scan", "ftp_enum", "smb_enum", "snmp_enum", "service_enum",
-                           "vhost_discovery", "bruteforce", "mimikatz_dump", *NSE_ENUM_TYPES):
+                           "vhost_discovery", "bruteforce", "mimikatz_dump", "windows_privesc_check",
+                           *NSE_ENUM_TYPES):
             return self._hostport(raw)
         raise IntentRejected(f"no target validator for {intent_type}")
 
@@ -433,6 +434,18 @@ class IntentValidator:
             domain = payload.get("domain", "")
             if domain and (not isinstance(domain, str) or not SAFE_USER.fullmatch(str(domain))):
                 raise IntentRejected("mimikatz_dump domain is invalid")
+            return {"username": username, "password": password, **( {"domain": str(domain)} if domain else {})}
+        if intent_type == "windows_privesc_check":
+            self._keys(payload, {"username", "password", "domain"})
+            username = payload.get("username")
+            if not isinstance(username, str) or not SAFE_USER.fullmatch(username):
+                raise IntentRejected("windows_privesc_check username is invalid")
+            password = payload.get("password")
+            if not isinstance(password, str) or not (1 <= len(password) <= 256) or CONTROL.search(password):
+                raise IntentRejected("windows_privesc_check password must be 1-256 characters without control characters")
+            domain = payload.get("domain", "")
+            if domain and (not isinstance(domain, str) or not SAFE_USER.fullmatch(str(domain))):
+                raise IntentRejected("windows_privesc_check domain is invalid")
             return {"username": username, "password": password, **( {"domain": str(domain)} if domain else {})}
         if intent_type == "kerberoast":
             self._keys(payload, {"domain", "username", "password"})

@@ -61,6 +61,7 @@ def execute(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         "vhost_discovery": vhost_discovery,
         "upload_test": upload_test,
         "mimikatz_dump": mimikatz_dump,
+        "windows_privesc_check": windows_privesc_check,
         "exploit_check": exploit_check,
         "exploit_run": exploit_run,
         "credential_validation": credential_validation,
@@ -1041,6 +1042,58 @@ def _extract_cleartext(text: str) -> list[dict]:
         seen.add(key)
         out.append({"username": m.group(2), "password": m.group(3)})
     return out
+
+
+_WIN_PRIVESC_CMD = (
+    "whoami /priv & whoami /groups & net localgroup Administrators & "
+    "wmic service get name,pathname 2>nul & "
+    'reg query "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Installer" /v AlwaysInstallElevated'
+)
+
+
+def windows_privesc_check(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    host = _bare_host(intent.target)
+    out = ctx.artifact_dir(intent)
+    password = intent.payload["password"]
+    argv = ["smb", host, "-u", intent.payload["username"], "-p", password]
+    if intent.payload.get("domain"):
+        argv += ["-d", intent.payload["domain"]]
+    argv += ["-x", _WIN_PRIVESC_CMD]
+    result = ctx.run(Command(label="windows_privesc_check", tool="netexec", argv=argv, targets=[host],
+                             redact=[password],
+                             timeout=ctx.app.config.offensive.timeouts.get("windows_privesc_check", 180)),
+                     out_dir=out)
+    if result.status in ("unavailable", "timeout", "cancelled", "scope"):
+        return result
+    if not result.succeeded:
+        return result
+    text = ctx.read_text(result.stdout_path, 2_000_000) + "\n" + ctx.read_text(result.stderr_path, 500_000)
+    flags = _windows_privesc_flags(text)
+    result.status = "ok"
+    value = {"host": host, "flags": flags, "evidence": _clip(text, 8000)}
+    result.facts.append(IntentFact("privesc.windows", value, "windows_privesc_check"))
+    result.assets.append(AssetCandidate("privesc", f"privesc:{host}", value, sensitive=True))
+    result.summary = f"Windows privesc check on {host}: {len(flags)} candidate(s)"
+    result.sensitive = True
+    result.artifacts = {"host": host, "candidates": len(flags)}
+    if not flags:
+        result.limitations.append("no obvious Windows privesc misconfigurations detected; this does not prove absence")
+    return result
+
+
+def _windows_privesc_flags(text: str) -> list[str]:
+    flags = []
+    lower = text.lower()
+    for token, label in (("seimpersonateprivilege", "SeImpersonatePrivilege (token impersonation)"),
+                         ("sedebugprivilege", "SeDebugPrivilege"),
+                         ("seassignprimarytokenprivilege", "SeAssignPrimaryTokenPrivilege")):
+        if token in lower:
+            flags.append(label)
+    if "alwaysinstallelevated" in lower and "0x1" in lower:
+        flags.append("AlwaysInstallElevated enabled")
+    if re.search(r"builtin\\administrators", text, re.I):
+        flags.append("member of BUILTIN\\Administrators")
+    return flags
 
 
 def cmd_injection_test(intent: Intent, ctx: ToolContext) -> ToolOutcome:
