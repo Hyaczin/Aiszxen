@@ -168,6 +168,14 @@ def test_validator_accepts_ssti_test():
     assert out.risk == "active_noisy"
 
 
+def test_validator_accepts_lfi_test():
+    v = _validator()
+    candidate = IntentCandidate(type="lfi_test", target="http://app.lab.local/page?file=1",
+                                payload={}, rationale="x")
+    out = v.validate(candidate, mode="auto")
+    assert out.risk == "active_noisy"
+
+
 def test_validator_accepts_post_recon_when_enabled():
     v = _validator(_config(allow_post_exploitation=True))
     candidate = IntentCandidate(type="post_recon", target="http://app.lab.local/x",

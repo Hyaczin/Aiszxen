@@ -57,6 +57,7 @@ offensive:
     - cmd_injection_test
     - xss_test
     - ssti_test
+    - lfi_test
     - exploit_check
     - exploit_run
     - rce_command
@@ -108,6 +109,7 @@ offensive:
     sqli_test: 600
     xss_test: 300
     ssti_test: 300
+    lfi_test: 120
     ftp_enum: 90
     smb_enum: 90
     snmp_enum: 90
