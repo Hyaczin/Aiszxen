@@ -71,7 +71,7 @@ class Planner:
             candidates = [c for c in candidates if c.type in
                           ("port_scan", "http_probe", "content_discovery", "vuln_scan", "sqli_test",
                            "cmd_injection_test", "xss_test", "ssti_test", "lfi_test", "ssrf_test",
-                           "nosqli_test", "vhost_discovery", "upload_test",
+                           "nosqli_test", "vhost_discovery", "upload_test", "hash_crack",
                            "exploit_check", "rce_command", "post_recon", "local_privesc_check",
                            "reverse_shell", "post_session", "local_exploit", "authenticated_scan")]
         if self._llm.enabled:
@@ -377,6 +377,17 @@ class Planner:
                            f"to {host}."),
                 anchors=[f"asset:hash:{h.key}"],
             ))
+        for h in assets.get("hash", []):
+            htype = h.value.get("kind")
+            hv = h.value.get("hash")
+            if htype in ("md5", "sha1", "nt") and hv:
+                candidates.append(IntentCandidate(
+                    type="hash_crack", target=h.value.get("host") or task.pinned_address or task.target_name,
+                    payload={"hash": hv, "type": htype, "username": h.value.get("username") or ""},
+                    confidence="low",
+                    rationale=f"Attempt to crack the {htype} hash for {h.value.get('username') or 'an unknown user'}.",
+                    anchors=[f"asset:hash:{h.key}"],
+                ))
         if self.config.allow_bruteforce and self.config.bruteforce_wordlist:
             host = task.pinned_address or task.target_name
             for proto, _ in self._bruteforce_targets(assets, host):

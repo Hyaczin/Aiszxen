@@ -64,6 +64,7 @@ offensive:
     - upload_test
     - mimikatz_dump
     - windows_privesc_check
+    - hash_crack
     - exploit_check
     - exploit_run
     - rce_command
@@ -122,6 +123,7 @@ offensive:
     upload_test: 120
     mimikatz_dump: 180
     windows_privesc_check: 180
+    hash_crack: 120
     ftp_enum: 90
     smb_enum: 90
     snmp_enum: 90

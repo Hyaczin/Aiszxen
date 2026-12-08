@@ -6,6 +6,7 @@ They are not modules: they never run automatically and they never chain commands
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import re
@@ -62,6 +63,7 @@ def execute(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         "upload_test": upload_test,
         "mimikatz_dump": mimikatz_dump,
         "windows_privesc_check": windows_privesc_check,
+        "hash_crack": hash_crack,
         "exploit_check": exploit_check,
         "exploit_run": exploit_run,
         "credential_validation": credential_validation,
@@ -1094,6 +1096,61 @@ def _windows_privesc_flags(text: str) -> list[str]:
     if re.search(r"builtin\\administrators", text, re.I):
         flags.append("member of BUILTIN\\Administrators")
     return flags
+
+
+def _password_wordlists(ctx: ToolContext) -> list[Path]:
+    out: list[Path] = []
+    configured = ctx.app.config.offensive.bruteforce_wordlist
+    if configured:
+        p = Path(configured).expanduser()
+        if p.is_file():
+            out.append(p)
+    bundled = paths.SHIPPED_CONFIG_DIR / "wordlists" / "passwords.txt"
+    if bundled.is_file():
+        out.append(bundled)
+    return out
+
+
+def _read_words(path: Path):
+    try:
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            word = line.strip()
+            if word and not word.startswith("#"):
+                yield word
+    except OSError:
+        return
+
+
+def hash_crack(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    hash_value = (intent.payload.get("hash") or "").strip().lower()
+    htype = (intent.payload.get("type") or "md5").lower()
+    username = intent.payload.get("username") or ""
+    if htype in ("ntlm", "nt"):
+        return ToolOutcome(status="ok", summary=f"hash crack: NTLM {hash_value[:24]} needs hashcat",
+                           limitations=["NTLM/MD4 cracking is not performed in-process; run `hashcat -m 1000` manually"],
+                           artifacts={"cracked": False, "type": "ntlm"})
+    algo = {"md5": hashlib.md5, "sha1": hashlib.sha1}.get(htype)
+    if algo is None:
+        return ToolOutcome(status="failed", summary=f"unsupported hash type {htype}",
+                           error=f"hash_crack does not support {htype}", limitations=["no crack ran"])
+    for wordlist in _password_wordlists(ctx):
+        for word in _read_words(wordlist):
+            if algo(word.encode("utf-8")).hexdigest() == hash_value:
+                outcome = ToolOutcome(status="ok", summary=f"cracked {username or hash_value[:12]} ({htype})",
+                                      sensitive=True)
+                outcome.assets.append(AssetCandidate(
+                    "credential", f"credential:cracked:{username or hash_value[:12]}",
+                    {"username": username, "password": word, "source": "hash_crack",
+                     "candidate": False, "valid": None}, sensitive=True))
+                outcome.facts.append(IntentFact("hash.cracked",
+                                                {"hash_type": htype, "username": username, "wordlist": wordlist.name},
+                                                "hash_crack"))
+                outcome.artifacts = {"cracked": True, "type": htype, "username": username}
+                return outcome
+    outcome = ToolOutcome(status="ok", summary=f"hash crack: {username or hash_value[:12]} not in the bundled wordlist")
+    outcome.limitations.append("not cracked with the available wordlist(s); try hashcat/crackstation")
+    outcome.artifacts = {"cracked": False, "type": htype}
+    return outcome
 
 
 def cmd_injection_test(intent: Intent, ctx: ToolContext) -> ToolOutcome:

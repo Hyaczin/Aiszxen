@@ -25,6 +25,7 @@ PRODUCES = {
     "upload_test": ["vulnerability", "foothold"],
     "mimikatz_dump": ["hash", "credential"],
     "windows_privesc_check": ["privesc"],
+    "hash_crack": ["credential"],
     "vhost_discovery": ["endpoint"],
     "smb_enum": ["share"],
     "nfs_enum": ["share"],

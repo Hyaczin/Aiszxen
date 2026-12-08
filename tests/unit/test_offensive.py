@@ -510,6 +510,30 @@ def test_windows_privesc_flags():
     assert "member of BUILTIN\\Administrators" in flags
 
 
+def test_validator_accepts_hash_crack():
+    v = _validator()
+    c = IntentCandidate(type="hash_crack", target="10.10.10.5",
+                        payload={"hash": "5f4dcc3b5aa765d61d8327deb882cf99", "type": "md5", "username": "admin"},
+                        rationale="x")
+    out = v.validate(c, mode="auto")
+    assert out.risk == "active_safe"
+
+
+def test_hash_crack_cracks_md5(monkeypatch, tmp_path):
+    import hashlib as hl
+    import types
+    from aiszx.offensive.tools import adapters
+    wl = tmp_path / "pw.txt"
+    wl.write_text("supersecret\n", encoding="utf-8")
+    monkeypatch.setattr(adapters, "_password_wordlists", lambda ctx: [wl])
+    intent = types.SimpleNamespace(payload={"hash": hl.md5(b"supersecret").hexdigest(),
+                                            "type": "md5", "username": "admin"})
+    outcome = adapters.hash_crack(intent, None)
+    assert outcome.artifacts["cracked"] is True
+    creds = [a for a in outcome.assets if a.kind == "credential"]
+    assert creds[0].value["password"] == "supersecret"
+
+
 def _asset(kind, key, value):
     from aiszx.offensive.models import Asset
     return Asset(id=f"a-{kind}-{key}", task_id="t", kind=kind, key=key, value=value,

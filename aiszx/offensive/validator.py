@@ -130,7 +130,7 @@ class IntentValidator:
                            "reverse_shell", "post_session", "local_exploit",
                            "port_scan", "ftp_enum", "smb_enum", "snmp_enum", "service_enum",
                            "vhost_discovery", "bruteforce", "mimikatz_dump", "windows_privesc_check",
-                           *NSE_ENUM_TYPES):
+                           "hash_crack", *NSE_ENUM_TYPES):
             return self._hostport(raw)
         raise IntentRejected(f"no target validator for {intent_type}")
 
@@ -447,6 +447,21 @@ class IntentValidator:
             if domain and (not isinstance(domain, str) or not SAFE_USER.fullmatch(str(domain))):
                 raise IntentRejected("windows_privesc_check domain is invalid")
             return {"username": username, "password": password, **( {"domain": str(domain)} if domain else {})}
+        if intent_type == "hash_crack":
+            self._keys(payload, {"hash", "type", "username"})
+            h = payload.get("hash")
+            if not isinstance(h, str):
+                raise IntentRejected("hash_crack hash must be a string")
+            h = h.strip().lower()
+            if not re.fullmatch(r"[a-f0-9]{32,64}(:[a-f0-9]{32})?", h):
+                raise IntentRejected("hash_crack hash must be a 32-64 char hex string (or LM:NT)")
+            htype = str(payload.get("type", "md5")).lower()
+            if htype not in ("md5", "sha1", "ntlm", "nt"):
+                raise IntentRejected("hash_crack type must be md5, sha1 or ntlm")
+            username = payload.get("username") or ""
+            if username and (not isinstance(username, str) or not SAFE_USER.fullmatch(str(username))):
+                raise IntentRejected("hash_crack username is invalid")
+            return {"hash": h, "type": htype, "username": username}
         if intent_type == "kerberoast":
             self._keys(payload, {"domain", "username", "password"})
             return self._domain_creds(payload)

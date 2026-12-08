@@ -145,6 +145,8 @@ INTENT_TYPES: dict[str, IntentTypeSpec] = {
         IntentTypeSpec("windows_privesc_check", "attack", "intrusive", "netexec",
                        "Check a Windows host for common privilege-escalation misconfigurations.",
                        enabled_setting="allow_post_exploitation"),
+        IntentTypeSpec("hash_crack", "attack", "active_safe", None,
+                       "Attempt to crack a captured MD5/SHA1 hash offline against a bounded wordlist."),
         IntentTypeSpec("exploit_check", "attack", "intrusive", "msfconsole",
                        "Run a Metasploit module's non-exploiting `check` against one host."),
         IntentTypeSpec("exploit_run", "attack", "intrusive", "msfconsole",
