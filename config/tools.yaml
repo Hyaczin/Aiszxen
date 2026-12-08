@@ -253,6 +253,7 @@ tools:
     description: XSS scanning and parameter analysis
     binaries: [dalfox]
     apt: dalfox
+    go: github.com/hahwul/dalfox/v2@latest
     version_cmd: [version]
     version_regex: 'v(\d+\.\d+(?:\.\d+)?)'
 
