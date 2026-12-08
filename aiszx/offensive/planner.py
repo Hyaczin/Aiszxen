@@ -147,10 +147,12 @@ class Planner:
                 anchors=anchors,
             ))
         endpoints = [a for a in assets.get("endpoint", []) if self._interesting(a)]
-        for asset in endpoints[:5]:
+        for asset in endpoints[:20]:
             url = asset.value.get("url") or ""
             anchor = [self._anchor(asset)]
-            if asset.value.get("source") == "content_discovery" and not asset.value.get("content_type"):
+            if (asset.value.get("source") == "content_discovery"
+                    and not asset.value.get("content_type")
+                    and asset.value.get("status") not in (301, 302, 303, 307, 308)):
                 candidates.append(IntentCandidate(
                     type="http_probe", target=url, payload={}, confidence="medium",
                     rationale=f"Probe {url} to extract any login/search forms before injection testing.",

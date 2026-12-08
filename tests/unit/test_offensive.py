@@ -570,6 +570,13 @@ def test_planner_probes_content_discovery_endpoints():
     assert "http_probe" in types
 
 
+def test_planner_skips_redirect_endpoints_for_probe():
+    ep = _asset("endpoint", "http://x/admin", {"url": "http://x/admin", "status": 302, "source": "content_discovery"})
+    plan = Planner(_config()).plan(_task(phase="enum", objective="web"), _FakeStore([ep]))
+    types = [c.type for c in plan.candidates if c.target == "http://x/admin"]
+    assert "http_probe" not in types
+
+
 def _asset(kind, key, value):
     from aiszx.offensive.models import Asset
     return Asset(id=f"a-{kind}-{key}", task_id="t", kind=kind, key=key, value=value,
