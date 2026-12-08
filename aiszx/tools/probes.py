@@ -167,6 +167,52 @@ def resolve_interpreter(spec: str, host: HostEnv, interpreters: list[Interpreter
     return str(found) if found else None
 
 
+def best_interpreter(interpreters: Iterable[Interpreter], requires_python: str) -> str | None:
+    """Pick the best available interpreter satisfying a simple Python version constraint.
+
+    ``requires_python`` accepts forms like ``"3.11"`` (any 3.11.x), ``"3"`` (any 3.x), ``"2.7"``,
+    ``">=3.11"``, ``"<=3.12"``, ``"3.11.x"``. The newest matching pyenv interpreter wins; the system
+    interpreter is used when it matches and no pyenv interpreter does.
+    """
+    req = (requires_python or "").strip()
+    if not req:
+        return None
+    op = "=="
+    for candidate in (">=", "<=", "==", "!=", "~=", ">", "<"):
+        if req.startswith(candidate):
+            op, req = candidate, req[len(candidate):]
+            break
+    req = req.rstrip(".*xX").rstrip(".")
+    if not req:
+        return None
+    if op == "~=":
+        op = "=="
+    want = _version_key(req)
+
+    def ok(interp: Interpreter) -> bool:
+        key = _version_key(interp.version)
+        if op == "==":
+            return key[:len(want)] == want
+        if op == "!=":
+            return key[:len(want)] != want
+        if op == ">=":
+            return key >= want
+        if op == "<=":
+            return key <= want
+        if op == ">":
+            return key > want
+        if op == "<":
+            return key < want
+        return False
+
+    candidates = [i for i in interpreters if ok(i)]
+    pyenv = sorted((i for i in candidates if i.kind == "pyenv"), key=lambda i: _version_key(i.version), reverse=True)
+    if pyenv:
+        return pyenv[0].path
+    system = [i for i in candidates if i.kind == "system"]
+    return system[0].path if system else None
+
+
 def _version_key(v: str) -> tuple:
     return tuple(int(p) if p.isdigit() else -1 for p in re.split(r"[.\-]", v))
 

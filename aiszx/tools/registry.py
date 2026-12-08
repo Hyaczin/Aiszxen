@@ -26,6 +26,7 @@ TOOL_SCHEMA: dict[str, Any] = {
     "apt?": str,
     "pipx?": str,
     "pipx_python?": str,
+    "requires_python?": str,
     "go?": str,
     "git?": str,
     "install_preference?": ListOf(Choice(*METHODS)),
@@ -65,6 +66,7 @@ class ToolSpec:
     apt: str | None = None
     pipx: str | None = None
     pipx_python: str | None = None
+    requires_python: str | None = None
     go: str | None = None
     git: str | None = None
     install_preference: tuple[str, ...] = METHODS
@@ -148,6 +150,7 @@ def _build_tool(name: str, raw: dict[str, Any]) -> ToolSpec:
         apt=raw.get("apt"),
         pipx=raw.get("pipx"),
         pipx_python=raw.get("pipx_python"),
+        requires_python=raw.get("requires_python"),
         go=raw.get("go"),
         git=raw.get("git"),
         install_preference=preference,

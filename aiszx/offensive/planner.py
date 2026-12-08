@@ -325,6 +325,15 @@ class Planner:
                                f"for {cred.value.get('username')} over {protocol}."),
                     anchors=[f"asset:credential:{cred.key}"],
                 ))
+            if protocol == "smb":
+                candidates.append(IntentCandidate(
+                    type="mimikatz_dump", target=host,
+                    payload={"username": cred.value.get("username"), "password": cred.value.get("password"),
+                             "domain": cred.value.get("domain", "")},
+                    confidence="medium",
+                    rationale=f"Dump in-memory credentials from {host} with the validated SMB account {cred.value.get('username')}.",
+                    anchors=[f"asset:credential:{cred.key}"],
+                ))
             domain = cred.value.get("domain", "")
             if domain:
                 candidates.append(IntentCandidate(

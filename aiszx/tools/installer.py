@@ -126,11 +126,18 @@ class Installer:
         if self.host.which("pipx", self.host.expand_all(["~/.local/bin"])) is None:
             return InstallOption("pipx", False, reason="pipx is not installed (`sudo apt install pipx`, then `pipx ensurepath`)")
         argv = ["pipx", "install"]
+        interp = None
         if spec.pipx_python:
             interp = probes.resolve_interpreter(
                 spec.pipx_python, self.host, probes.pyenv_interpreters(self.host, self.registry.settings.pyenv_roots))
             if interp is None:
                 return InstallOption("pipx", False, reason=f"interpreter {spec.pipx_python} not found (pyenv install it first)")
+        elif spec.requires_python:
+            interp = probes.best_interpreter(self.inventory.interpreters, spec.requires_python)
+            if interp is None:
+                return InstallOption("pipx", False,
+                                     reason=f"no installed Python satisfies requires_python {spec.requires_python!r}")
+        if interp:
             argv += ["--python", interp]
         argv.append(spec.pipx or "")
         return InstallOption("pipx", True, [argv], reason="isolated user-level install (pipx)")

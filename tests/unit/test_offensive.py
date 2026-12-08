@@ -471,6 +471,34 @@ def test_cookie_helper():
     assert _cookie(Ctx(), "other.host") is None
 
 
+def test_best_interpreter_selects_matching_python():
+    from aiszx.tools.probes import Interpreter, best_interpreter
+    interps = [Interpreter("pyenv", "3.11.11", "/x/3.11.11/bin/python"),
+               Interpreter("pyenv", "3.12.1", "/x/3.12.1/bin/python"),
+               Interpreter("pyenv", "2.7.18", "/x/2.7.18/bin/python"),
+               Interpreter("system", "3.11.2", "/usr/bin/python3")]
+    assert best_interpreter(interps, "2.7") == "/x/2.7.18/bin/python"
+    assert best_interpreter(interps, ">=3.12") == "/x/3.12.1/bin/python"
+    assert best_interpreter(interps, "3") == "/x/3.12.1/bin/python"
+    assert best_interpreter(interps, "3.10") is None
+
+
+def test_extract_nt_hashes():
+    from aiszx.offensive.tools.adapters import _extract_nt_hashes
+    text = ("Administrator:500:aad3b435b51404eeaad3b435b51404ee:31d6cfe0d16ae931b73c59d7e0c089c0:::\n"
+            "josh:1001:aad3b435b51404eeaad3b435b51404ee:5f4dcc3b5aa765d61d8327deb882cf99:::\n")
+    hashes = _extract_nt_hashes(text)
+    assert [h["hash"] for h in hashes] == ["aad3b435b51404eeaad3b435b51404ee:5f4dcc3b5aa765d61d8327deb882cf99"]
+
+
+def test_validator_accepts_mimikatz_dump_when_enabled():
+    v = _validator(_config(allow_post_exploitation=True))
+    c = IntentCandidate(type="mimikatz_dump", target="10.10.10.5",
+                        payload={"username": "admin", "password": "p", "domain": "corp.local"}, rationale="x")
+    out = v.validate(c, mode="auto")
+    assert out.risk == "intrusive" and out.approval_required is True
+
+
 def _asset(kind, key, value):
     from aiszx.offensive.models import Asset
     return Asset(id=f"a-{kind}-{key}", task_id="t", kind=kind, key=key, value=value,

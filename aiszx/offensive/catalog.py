@@ -23,6 +23,7 @@ PRODUCES = {
     "ssrf_test": ["vulnerability"],
     "nosqli_test": ["vulnerability", "session"],
     "upload_test": ["vulnerability", "foothold"],
+    "mimikatz_dump": ["hash", "credential"],
     "vhost_discovery": ["endpoint"],
     "smb_enum": ["share"],
     "nfs_enum": ["share"],

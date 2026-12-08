@@ -201,6 +201,9 @@ class ToolInventory:
         interp_spec = spec.interpreter
         if interp_spec is None and path.suffix == ".py" and not (os.name == "posix" and os.access(path, os.X_OK)):
             interp_spec = "python3"
+        if interp_spec is None and spec.requires_python and path.suffix == ".py":
+            interp = probes.best_interpreter(interpreters, spec.requires_python)
+            return [interp, str(path)] if interp else []
         if interp_spec is None:
             return [str(path)]
         interp = probes.resolve_interpreter(interp_spec, self.host, interpreters)
