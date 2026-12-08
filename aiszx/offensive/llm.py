@@ -49,8 +49,9 @@ class LlmProposeError(AiszxError):
 
 
 class LlmProposer:
-    def __init__(self, config: Any) -> None:
+    def __init__(self, config: Any, *, allowed_intent_types: tuple[str, ...] = ()) -> None:
         self.config = config
+        self.allowed_intent_types = allowed_intent_types
 
     @property
     def enabled(self) -> bool:
@@ -63,7 +64,7 @@ class LlmProposer:
         return self._parse(reply)[: max(0, self.config.max_proposals)]
 
     def _prompt(self, task: Task, context: str, phase: str) -> str:
-        allowed = sorted(self.config.allowed_intent_types or list(INTENT_TYPES))
+        allowed = sorted(self.allowed_intent_types or list(INTENT_TYPES))
         return (
             "You are proposing the next step of an authorised penetration test.\n"
             f"Goal: {task.goal}\nObjective: {task.objective}\nPhase: {phase}\n"

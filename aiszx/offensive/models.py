@@ -131,6 +131,8 @@ INTENT_TYPES: dict[str, IntentTypeSpec] = {
                        "Test a URL/parameter for server-side template injection with a bounded request profile."),
         IntentTypeSpec("lfi_test", "attack", "active_noisy", "curl",
                        "Test a URL's query parameters for local file inclusion with a bounded payload set."),
+        IntentTypeSpec("ssrf_test", "attack", "active_noisy", "curl",
+                       "Test a URL's query parameters for server-side request forgery via an out-of-band callback."),
         IntentTypeSpec("exploit_check", "attack", "intrusive", "msfconsole",
                        "Run a Metasploit module's non-exploiting `check` against one host."),
         IntentTypeSpec("exploit_run", "attack", "intrusive", "msfconsole",

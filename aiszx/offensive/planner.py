@@ -44,7 +44,7 @@ class Planner:
         self.wordlist = wordlist
         from aiszx.offensive.llm import LlmProposer
 
-        self._llm = LlmProposer(config.llm)
+        self._llm = LlmProposer(config.llm, allowed_intent_types=config.allowed_intent_types)
 
     def plan(self, task: Task, store: OffensiveStore) -> Plan:
         if task.stop_requested:
@@ -69,9 +69,9 @@ class Planner:
         if task.objective == "web":
             candidates = [c for c in candidates if c.type in
                           ("port_scan", "http_probe", "content_discovery", "vuln_scan", "sqli_test",
-                           "cmd_injection_test", "xss_test", "ssti_test", "lfi_test", "exploit_check",
-                           "rce_command", "post_recon", "local_privesc_check", "reverse_shell",
-                           "post_session", "local_exploit", "authenticated_scan")]
+                           "cmd_injection_test", "xss_test", "ssti_test", "lfi_test", "ssrf_test",
+                           "exploit_check", "rce_command", "post_recon", "local_privesc_check",
+                           "reverse_shell", "post_session", "local_exploit", "authenticated_scan")]
         if self._llm.enabled:
             try:
                 from aiszx.offensive.context import summarize
@@ -103,6 +103,8 @@ class Planner:
                 ))
         if not assets.get("endpoint"):
             hosts = [primary]
+            if task.target_name != primary and task.target_name not in hosts:
+                hosts.append(task.target_name)
             for vhost in task.vhosts:
                 if vhost and vhost not in hosts:
                     hosts.append(vhost)
@@ -181,6 +183,11 @@ class Planner:
                 candidates.append(IntentCandidate(
                     type="lfi_test", target=url, payload={}, confidence="low",
                     rationale=f"Test the query parameters of {url} for local file inclusion.",
+                    anchors=anchor,
+                ))
+                candidates.append(IntentCandidate(
+                    type="ssrf_test", target=url, payload={}, confidence="low",
+                    rationale=f"Test the query parameters of {url} for server-side request forgery.",
                     anchors=anchor,
                 ))
         for form in assets.get("parameter", [])[:10]:

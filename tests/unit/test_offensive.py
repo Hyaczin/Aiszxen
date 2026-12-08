@@ -176,6 +176,27 @@ def test_validator_accepts_lfi_test():
     assert out.risk == "active_noisy"
 
 
+def test_validator_accepts_ssrf_test():
+    v = _validator()
+    candidate = IntentCandidate(type="ssrf_test", target="http://app.lab.local/fetch?url=1",
+                                payload={}, rationale="x")
+    out = v.validate(candidate, mode="auto")
+    assert out.risk == "active_noisy"
+
+
+def test_oob_server_records_hits():
+    import urllib.request
+    from aiszx.offensive.oob import OobServer
+    server = OobServer()
+    port = server.start("127.0.0.1", 0)
+    try:
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/tok123", timeout=5).read()
+        assert server.hit("tok123") is True
+        assert server.hit("other") is False
+    finally:
+        server.stop()
+
+
 def test_validator_accepts_post_recon_when_enabled():
     v = _validator(_config(allow_post_exploitation=True))
     candidate = IntentCandidate(type="post_recon", target="http://app.lab.local/x",
@@ -297,6 +318,15 @@ def test_planner_recon_probes_accepted_vhosts():
     plan = Planner(_config()).plan(_task(phase="recon", objective="web", vhosts=["era.htb"]), _FakeStore([]))
     targets = {c.target for c in plan.candidates}
     assert "http://era.htb/" in targets and "https://era.htb/" in targets
+    assert "http://10.10.10.5/" in targets  # the pinned IP root is still probed
+
+
+def test_planner_recon_probes_hostname_target():
+    plan = Planner(_config()).plan(_task(phase="recon", objective="web",
+                                         target_name="shoppy.htb", pinned_address="10.10.10.5"),
+                                   _FakeStore([]))
+    targets = {c.target for c in plan.candidates}
+    assert "http://shoppy.htb/" in targets and "https://shoppy.htb/" in targets
     assert "http://10.10.10.5/" in targets  # the pinned IP root is still probed
 
 
