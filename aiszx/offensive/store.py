@@ -33,6 +33,7 @@ from aiszx.offensive.models import (
     PROPOSED,
     SessionRecord,
     Task,
+    TaskPlan,
     new_approval_id,
     new_asset_id,
     new_evidence_id,
@@ -68,6 +69,7 @@ def _task(row) -> Task:
         budget=_loads(row["budget_json"], {}), stats=_loads(row["stats_json"], {}),
         stop_requested=bool(row["stop_requested"]), stop_reason=row["stop_reason"], error=row["error"],
         vhosts=_loads(row["vhosts_json"], []),
+        plan=TaskPlan.from_dict(_loads(row["plan_json"], {})),
     )
 
 
@@ -111,17 +113,19 @@ class OffensiveStore:
     def create_task(self, *, engagement_id: str, target_id: str, target_name: str, goal: str,
                     objective: str, mode: str, phase: str, run_id: str, run_dir: str,
                     pinned_address: str | None, budget: dict[str, Any], owner_pid: int | None,
-                    owner_host: str | None, vhosts: list[str] | None = None) -> Task:
+                    owner_host: str | None, vhosts: list[str] | None = None,
+                    plan: dict[str, Any] | None = None) -> Task:
         now = iso()
         task_id = new_task_id()
         with self.db.transaction():
             self.db.execute(
                 "INSERT INTO offensive_tasks (id, engagement_id, target_id, target_name, goal, objective, mode,"
                 " phase, status, created_at, updated_at, started_at, run_id, run_dir, pinned_address, budget_json,"
-                " stats_json, owner_pid, owner_host, vhosts_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'created', ?, ?,"
-                " ?, ?, ?, ?, ?, '{}', ?, ?, ?)",
+                " stats_json, owner_pid, owner_host, vhosts_json, plan_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'created', ?, ?,"
+                " ?, ?, ?, ?, ?, '{}', ?, ?, ?, ?)",
                 (task_id, engagement_id, target_id, target_name, goal, objective, mode, phase, now, now, now,
-                 run_id, run_dir, pinned_address, _json(budget), owner_pid, owner_host, _json(vhosts or [])),
+                 run_id, run_dir, pinned_address, _json(budget), owner_pid, owner_host, _json(vhosts or []),
+                 _json(plan or {})),
             )
             self.event(task_id, "task.created", f"task created in {mode} mode", context={
                 "goal": goal, "objective": objective, "phase": phase, "budget": budget,
@@ -157,7 +161,8 @@ class OffensiveStore:
 
     def update_task(self, task_id: str, **fields: Any) -> None:
         allowed = {"status", "phase", "started_at", "ended_at", "owner_pid", "owner_host", "pinned_address",
-                   "budget_json", "stats_json", "stop_requested", "stop_reason", "error", "objective", "mode"}
+                   "budget_json", "stats_json", "stop_requested", "stop_reason", "error", "objective", "mode",
+                   "plan_json"}
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"cannot update offensive task field(s): {', '.join(sorted(unknown))}")
@@ -177,6 +182,11 @@ class OffensiveStore:
     def stop_requested(self, task_id: str) -> bool:
         row = self.db.query_one("SELECT stop_requested FROM offensive_tasks WHERE id = ?", (task_id,))
         return bool(row and row["stop_requested"])
+
+    def update_plan(self, task_id: str, plan: TaskPlan) -> None:
+        with self.db.transaction():
+            self.db.execute("UPDATE offensive_tasks SET plan_json = ?, updated_at = ? WHERE id = ?",
+                            (_json(plan.to_dict()), iso(), task_id))
 
     def refresh_stats(self, task_id: str) -> dict[str, Any]:
         intents = {r["state"]: r["n"] for r in self.db.query(
@@ -380,6 +390,42 @@ class OffensiveStore:
                 if cur.rowcount:
                     claimed.append(self.get_intent(row["id"]))  # type: ignore[arg-type]
         return claimed
+
+    def claim_ready(self, task_id: str, owner: str, limit: int) -> list[Intent]:
+        """Atomically claim approved intents whose ``requires`` are all satisfied (any phase)."""
+        now = datetime.now(timezone.utc)
+        expires = iso(now + timedelta(seconds=LEASE_SECONDS))
+        stale = iso(now)
+        claimed: list[Intent] = []
+        with self.db.transaction():
+            rows = self.db.query(
+                "SELECT * FROM offensive_intents WHERE task_id = ? AND state = ?"
+                " AND (lease_expires_at IS NULL OR lease_expires_at < ?) ORDER BY created_at, id",
+                (task_id, APPROVED, stale),
+            )
+            for row in rows:
+                if len(claimed) >= limit:
+                    break
+                requires = _loads(row["requires_json"], [])
+                if requires and not self._requires_satisfied(task_id, requires):
+                    continue
+                cur = self.db.execute(
+                    "UPDATE offensive_intents SET state = ?, lease_owner = ?, lease_expires_at = ?,"
+                    " attempts = attempts + 1, started_at = COALESCE(started_at, ?), updated_at = ?"
+                    " WHERE id = ? AND state = ?",
+                    (INTENT_RUNNING, owner, expires, iso(), iso(), row["id"], APPROVED),
+                )
+                if cur.rowcount:
+                    claimed.append(self.get_intent(row["id"]))  # type: ignore[arg-type]
+        return claimed
+
+    def _requires_satisfied(self, task_id: str, requires: list[str]) -> bool:
+        for req in requires:
+            row = self.db.query_one(
+                "SELECT state FROM offensive_intents WHERE task_id = ? AND id = ?", (task_id, req))
+            if row is None or row["state"] != INTENT_COMPLETED:
+                return False
+        return True
 
     def renew_lease(self, task_id: str, intent_ids: Iterable[str], owner: str) -> None:
         ids = list(intent_ids)

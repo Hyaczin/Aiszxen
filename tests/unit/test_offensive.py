@@ -15,7 +15,9 @@ from aiszx.core.config import OffensiveBudget, OffensiveConfig, OffensiveLlmConf
 from aiszx.core.errors import AiszxError
 from aiszx.offensive.msfrpc import MsfRpcClient
 from aiszx.offensive.models import (
+    APPROVED,
     AssetCandidate,
+    INTENT_COMPLETED,
     INTENT_TYPES,
     IntentCandidate,
     Task,
@@ -336,7 +338,7 @@ def test_planner_recon_probes_hostname_target():
     assert "http://10.10.10.5/" in targets  # the pinned IP root is still probed
 
 
-def test_planner_drops_out_of_phase_llm_proposals():
+def test_planner_keeps_cross_phase_llm_proposals():
     class FakeLlm:
         enabled = True
 
@@ -350,8 +352,61 @@ def test_planner_drops_out_of_phase_llm_proposals():
     plan._llm = FakeLlm()
     result = plan.plan(_task(phase="recon", objective="web"), _FakeStore([]))
     types = {c.type for c in result.candidates}
-    assert "lfi_test" not in types and "vuln_scan" not in types
-    assert any("out-of-phase" in n for n in result.notes)
+    # cross-phase suggestions are kept; the requires-aware drain executes them when ready
+    assert "lfi_test" in types and "vuln_scan" in types
+
+
+def test_taskplan_roundtrip_and_advance():
+    from aiszx.offensive.models import TaskPlan
+    plan = TaskPlan.initial("full")
+    assert [s.id for s in plan.subgoals] == ["map_surface", "gain_foothold", "escalate_privileges"]
+    assert plan.current == "map_surface" and plan.subgoals[0].status == "active"
+    restored = TaskPlan.from_dict(plan.to_dict())
+    assert restored.current == "map_surface"
+    restored.advance()
+    assert restored.current == "gain_foothold"
+    assert restored.subgoals[0].status == "done" and restored.subgoals[1].status == "active"
+
+
+def test_llm_parse_requires():
+    from aiszx.offensive.llm import LlmProposer
+    p = LlmProposer(_config().llm)
+    text = ('```json\n[{"type": "sqli_test", "target": "http://x/?a=1", "payload": {}, '
+            '"rationale": "r", "confidence": "low", "requires": ["I-abc"]}]\n```')
+    cands = p._parse(text)
+    assert cands[0].requires == ["I-abc"]
+
+
+def test_summarize_includes_plan_catalog_and_recent():
+    from aiszx.offensive.context import summarize
+    from aiszx.offensive.models import TaskPlan
+    task = _task(phase="enum", objective="web", plan=TaskPlan.initial("web"))
+    text = summarize(task, [], [], [])
+    assert "Plan (the active subgoal is marked *)" in text
+    assert "Map the web attack surface" in text
+    assert "Available intent types" in text and "sqli_test" in text
+
+
+def test_claim_ready_respects_requires(services, config, db):
+    services["scope"].add(services["default"], "10.10.10.0/24")
+    target = services["targets"].add("default", "10.10.10.5").target
+    store = OffensiveStore(db, config.data_dir)
+    task = store.create_task(engagement_id=services["default"].id, target_id=target.id,
+                             target_name=target.canonical, goal="g", objective="web", mode="assisted",
+                             phase="attack", run_id="run-1", run_dir="runs/run-1",
+                             pinned_address="10.10.10.5", budget={}, owner_pid=None, owner_host=None)
+    prereq, _ = store.add_intent(task.id, IntentCandidate(type="http_probe", target="http://10.10.10.5/",
+                                                          payload={}, rationale="r"), state=APPROVED)
+    dep, _ = store.add_intent(task.id, IntentCandidate(type="sqli_test", target="http://10.10.10.5/?a=1",
+                                                       payload={}, rationale="r", requires=[prereq.id]),
+                              state=APPROVED)
+    # prereq is claimable; dep is blocked on prereq, so only prereq is claimed
+    claimed = store.claim_ready(task.id, "owner", 10)
+    assert [i.id for i in claimed] == [prereq.id]
+    # once prereq completes, dep becomes claimable
+    store.finish_intent(task.id, prereq.id, state=INTENT_COMPLETED, result={"summary": "ok"})
+    claimed = store.claim_ready(task.id, "owner", 10)
+    assert [i.id for i in claimed] == [dep.id]
 
 
 def _asset(kind, key, value):

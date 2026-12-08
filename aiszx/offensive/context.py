@@ -1,11 +1,13 @@
-"""Build a compact, structured summary of a task's exploration graph for the LLM proposer.
+"""Build a compact, structured summary of a task's exploration graph for the LLM navigator.
 
-The deterministic planner always runs first; the LLM proposer only *suggests* extra intents. For the
-model to suggest well it needs to see the graph state — what was discovered, what was done, what
-failed, what findings exist — not a flat asset dump. This module renders that state compactly.
+The deterministic planner always runs first; the LLM navigator composes the same intents into a path
+toward the active subgoal. For that it needs to see the plan, the tool catalog (what each intent
+produces), the graph state, and what was recently tried — not a flat asset dump.
 """
 
 from __future__ import annotations
+
+from aiszx.offensive.catalog import tool_catalog
 
 
 def summarize(task, assets, intents, findings) -> str:
@@ -16,20 +18,29 @@ def summarize(task, assets, intents, findings) -> str:
     lines = [
         f"Target: {task.target_name}  phase: {task.phase}  objective: {task.objective}",
         f"Goal: {task.goal}",
-        "Observed assets:",
     ]
+    plan = getattr(task, "plan", None)
+    if plan is not None and plan.subgoals:
+        lines.append("Plan (the active subgoal is marked *):")
+        for s in plan.subgoals:
+            marker = "*" if s.id == plan.current else " "
+            lines.append(f"  {marker} [{s.status}] {s.label}")
+    lines.append("Available intent types (phase, risk; produces):")
+    for t in tool_catalog():
+        produces = ", ".join(t["produces"]) or "-"
+        lines.append(f"  {t['type']} ({t['phase']}, {t['risk']}): {t['description'][:64]} -> {produces}")
+    lines.append("Observed assets:")
     if not by_kind:
         lines.append("  (none)")
     for kind in sorted(by_kind):
         lines.append(f"  {kind} ({len(by_kind[kind])}): {_render(kind, by_kind[kind])}")
 
-    states: dict[str, set] = {}
-    for intent in intents:
-        states.setdefault(intent.type, set()).add(intent.state)
-    if states:
-        lines.append("Intents:")
-        for intent_type in sorted(states):
-            lines.append(f"  {intent_type}: {', '.join(sorted(states[intent_type]))}")
+    recent = intents[-15:]
+    if recent:
+        lines.append("Recent intents:")
+        for intent in recent:
+            summary = (intent.result or {}).get("summary") or ""
+            lines.append(f"  {intent.type} {intent.target} [{intent.state}] {summary[:80]}")
 
     if findings:
         fsum = ", ".join(f"{f['classification'].split('_')[0]}:{f['title'][:40]}" for f in findings[:20])
@@ -63,3 +74,4 @@ def _render(kind: str, items: list) -> str:
         else:
             out.append(asset.key)
     return "; ".join(out)
+

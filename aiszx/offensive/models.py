@@ -183,6 +183,75 @@ INTENT_TYPES: dict[str, IntentTypeSpec] = {
 
 SAFE_PHASES = EXECUTABLE_PHASES
 
+SUBGOAL_LADDER = {
+    "full": ["map_surface", "gain_foothold", "escalate_privileges"],
+    "web": ["map_web_surface", "find_and_confirm_web_vulns"],
+    "credentials": ["map_surface", "validate_credentials"],
+    "ad": ["map_surface", "enumerate_ad", "move_laterally"],
+    "custom": ["map_surface", "gain_foothold", "escalate_privileges"],
+}
+SUBGOAL_LABELS = {
+    "map_surface": "Map the attack surface",
+    "map_web_surface": "Map the web attack surface",
+    "gain_foothold": "Gain a foothold",
+    "find_and_confirm_web_vulns": "Find and confirm web vulnerabilities",
+    "validate_credentials": "Validate discovered credentials",
+    "enumerate_ad": "Enumerate Active Directory",
+    "move_laterally": "Move laterally",
+    "escalate_privileges": "Escalate privileges",
+}
+
+
+@dataclass
+class SubGoal:
+    id: str
+    label: str
+    status: str = "pending"  # pending | active | done | abandoned
+    rationale: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "label": self.label, "status": self.status, "rationale": self.rationale}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "SubGoal":
+        return cls(id=data.get("id", ""), label=data.get("label", data.get("id", "")),
+                   status=data.get("status", "pending"), rationale=data.get("rationale", ""))
+
+
+@dataclass
+class TaskPlan:
+    subgoals: list[SubGoal] = field(default_factory=list)
+    current: str | None = None
+    version: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"subgoals": [s.to_dict() for s in self.subgoals], "current": self.current, "version": self.version}
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "TaskPlan":
+        subgoals = [SubGoal.from_dict(s) for s in (data.get("subgoals") or [])]
+        return cls(subgoals=subgoals, current=data.get("current"), version=int(data.get("version", 0)))
+
+    @classmethod
+    def initial(cls, objective: str) -> "TaskPlan":
+        ladder = SUBGOAL_LADDER.get(objective, SUBGOAL_LADDER["custom"])
+        subgoals = [SubGoal(id=sid, label=SUBGOAL_LABELS.get(sid, sid),
+                            status="active" if i == 0 else "pending")
+                    for i, sid in enumerate(ladder)]
+        return cls(subgoals=subgoals, current=subgoals[0].id if subgoals else None)
+
+    def advance(self) -> "TaskPlan":
+        for i, s in enumerate(self.subgoals):
+            if s.id == self.current and s.status == "active":
+                s.status = "done"
+                nxt = next((x for x in self.subgoals[i + 1:] if x.status == "pending"), None)
+                self.current = nxt.id if nxt else None
+                if nxt:
+                    nxt.status = "active"
+                break
+        self.version += 1
+        return self
+
 
 @dataclass
 class Task:
@@ -210,6 +279,7 @@ class Task:
     stop_reason: str | None
     error: str | None
     vhosts: list[str] = field(default_factory=list)
+    plan: TaskPlan = field(default_factory=TaskPlan)
 
 
 @dataclass

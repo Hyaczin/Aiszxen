@@ -38,7 +38,9 @@ from aiszx.offensive.models import (
     WAITING_APPROVAL,
     Intent,
     Task,
+    TaskPlan,
 )
+from aiszx.offensive.catalog import subgoal_done
 from aiszx.offensive.planner import Planner
 from aiszx.offensive.store import OffensiveStore
 from aiszx.offensive.tools.adapters import execute
@@ -96,6 +98,7 @@ class OffensiveRunner:
             engagement_id=eng.id, target_id=target.id, target_name=target.canonical, goal=goal,
             objective=objective, mode=mode, phase=phase, run_id=run.run_id, run_dir=run_dir,
             pinned_address=pinned, budget=budget or {}, owner_pid=None, owner_host=None, vhosts=vhosts,
+            plan=TaskPlan.initial(objective).to_dict(),
         )
 
     # -- execution -----------------------------------------------------------
@@ -134,14 +137,17 @@ class OffensiveRunner:
                 break
             if self.store.stop_requested(task_id):
                 break
+            task = self._refresh_plan(task)
             if self._budget_exhausted(task):
+                self.store.cancel_open(task_id)
                 self.store.update_task(task_id, status=BUDGET_EXHAUSTED, ended_at=iso())
                 break
             if task.phase == "reporting":
+                self.store.cancel_open(task_id)
                 self.store.update_task(task_id, status=COMPLETED, ended_at=iso())
                 break
             added = self._plan(task)
-            executed = self._drain_phase(task)
+            executed = self._drain(task)
             self._refresh_sessions(task)
             if self.store.pending_approvals(task_id):
                 self.store.update_task(task_id, status=WAITING_APPROVAL)
@@ -187,17 +193,32 @@ class OffensiveRunner:
             added += 1
         return added
 
-    def _drain_phase(self, task: Task) -> int:
+    def _drain(self, task: Task) -> int:
         executed = 0
         while not self.cancel.is_set() and not self.store.stop_requested(task.id):
             if self._budget_exhausted(self.store.get_task(task.id)):
                 break
-            claimed = self.store.claim(task.id, task.phase, self._owner(), self.max_workers)
+            claimed = self.store.claim_ready(task.id, self._owner(), self.max_workers)
             if not claimed:
                 break
             self._execute_batch(task, claimed)
             executed += len(claimed)
         return executed
+
+    def _refresh_plan(self, task: Task) -> Task:
+        """Advance the active subgoal when its success condition is met by the current graph."""
+        plan = task.plan
+        if not plan or not plan.current:
+            return task
+        assets = self.store.assets(task.id)
+        by_kind: dict[str, list] = {}
+        for a in assets:
+            by_kind.setdefault(a.kind, []).append(a)
+        current = next((s for s in plan.subgoals if s.id == plan.current), None)
+        if current and current.status == "active" and subgoal_done(current.id, by_kind):
+            self.store.update_plan(task.id, plan.advance())
+            return self.store.get_task(task.id)
+        return task
 
     def _execute_batch(self, task: Task, intents: list[Intent]) -> None:
         eng = self._engagement(task)

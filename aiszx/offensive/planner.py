@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from urllib.parse import parse_qsl, urlparse
 
 from aiszx.core.config import OffensiveConfig
-from aiszx.offensive.models import INTENT_TYPES, Asset, IntentCandidate, Task
+from aiszx.offensive.models import Asset, IntentCandidate, Task
 from aiszx.offensive.store import OffensiveStore
 
 
@@ -77,15 +77,7 @@ class Planner:
                 from aiszx.offensive.context import summarize
 
                 context = summarize(task, assets, store.intents(task.id), store.findings(task.id))
-                dropped = 0
-                for candidate in self._llm.propose(task, context, phase):
-                    spec = INTENT_TYPES.get(candidate.type)
-                    if spec is None or (candidate.phase or spec.phase) != phase:
-                        dropped += 1  # keep the LLM inside the current phase, like the deterministic planner
-                        continue
-                    candidates.append(candidate)
-                if dropped:
-                    notes.append(f"LLM proposer: dropped {dropped} out-of-phase suggestion(s)")
+                candidates.extend(self._llm.propose(task, context, phase))
             except Exception as exc:  # an LLM outage must never block deterministic planning
                 notes.append(f"LLM proposer skipped this cycle: {exc}")
         return Plan(candidates, notes)
