@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from ipaddress import ip_address
 from urllib.parse import parse_qsl, urlparse
 
 from aiszx.core.config import OffensiveConfig
@@ -70,6 +71,7 @@ class Planner:
             candidates = [c for c in candidates if c.type in
                           ("port_scan", "http_probe", "content_discovery", "vuln_scan", "sqli_test",
                            "cmd_injection_test", "xss_test", "ssti_test", "lfi_test", "ssrf_test",
+                           "nosqli_test", "vhost_discovery",
                            "exploit_check", "rce_command", "post_recon", "local_privesc_check",
                            "reverse_shell", "post_session", "local_exploit", "authenticated_scan")]
         if self._llm.enabled:
@@ -215,6 +217,18 @@ class Planner:
                 type="ssti_test", target=url, payload={"data": data}, confidence="low",
                 rationale=f"Test the form fields of {url} for server-side template injection.",
                 anchors=anchor,
+            ))
+            candidates.append(IntentCandidate(
+                type="nosqli_test", target=url, payload={"data": data}, confidence="low",
+                rationale=f"Test the form fields of {url} for NoSQL injection with a bounded request profile.",
+                anchors=anchor,
+            ))
+        base = task.target_name
+        if base and not self._is_ip(base):
+            candidates.append(IntentCandidate(
+                type="vhost_discovery", target=task.pinned_address or base,
+                payload={"domain": base}, confidence="low",
+                rationale=f"Fuzz subdomains of {base} for additional virtual hosts.",
             ))
         if not candidates:
             notes.append("no eligible services or web endpoints for enumeration")
@@ -448,6 +462,14 @@ class Planner:
     @staticmethod
     def _form_body(form: dict) -> str:
         return "&".join(f"{f.get('name', '')}={i + 1}" for i, f in enumerate(form.get("fields", [])) if f.get("name"))
+
+    @staticmethod
+    def _is_ip(value: str) -> bool:
+        try:
+            ip_address(value)
+            return True
+        except ValueError:
+            return False
 
     # -- helpers -------------------------------------------------------------
     def _module_for(self, vuln: Asset) -> str | None:

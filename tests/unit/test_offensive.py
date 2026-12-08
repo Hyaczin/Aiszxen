@@ -409,6 +409,35 @@ def test_claim_ready_respects_requires(services, config, db):
     assert [i.id for i in claimed] == [dep.id]
 
 
+def test_validator_accepts_nosqli_and_vhost():
+    v = _validator()
+    c = IntentCandidate(type="nosqli_test", target="http://app.lab.local/login",
+                        payload={"data": "username=1&password=2"}, rationale="x")
+    assert v.validate(c, mode="auto").risk == "active_noisy"
+    c2 = IntentCandidate(type="vhost_discovery", target="10.10.10.5",
+                         payload={"domain": "shoppy.htb"}, rationale="x")
+    assert v.validate(c2, mode="auto").risk == "active_noisy"
+
+
+def test_nosql_helpers():
+    from aiszx.offensive.tools.adapters import _nosql_success, _parse_ffuf, _username_field
+    assert _username_field([("username", "1"), ("password", "2")]) == "username"
+    assert _username_field([("email", "1"), ("pass", "2")]) == "email"
+    assert _nosql_success(302, "/admin", "connect.sid=abc", "wrong credentials") is True
+    assert _nosql_success(200, None, None, "Wrong Credentials") is False
+    assert _nosql_success(200, None, "sid=abc", "welcome back") is True
+    assert _parse_ffuf('{"results": [{"host": "mattermost.shoppy.htb", "status": 200, "length": 3122}]}') \
+        == [{"host": "mattermost.shoppy.htb", "status": 200, "size": 3122}]
+
+
+def test_planner_proposes_vhost_discovery_for_hostname():
+    plan = Planner(_config()).plan(
+        _task(phase="enum", objective="web", target_name="shoppy.htb", pinned_address="10.10.10.5"),
+        _FakeStore([]))
+    types = {c.type for c in plan.candidates}
+    assert "vhost_discovery" in types
+
+
 def _asset(kind, key, value):
     from aiszx.offensive.models import Asset
     return Asset(id=f"a-{kind}-{key}", task_id="t", kind=kind, key=key, value=value,

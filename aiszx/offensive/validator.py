@@ -122,13 +122,14 @@ class IntentValidator:
             raise IntentRejected("target is empty, too long or contains control characters")
         if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
                            "cmd_injection_test", "xss_test", "ssti_test", "lfi_test", "ssrf_test",
-                           "rce_command", "post_recon", "local_privesc_check", "authenticated_scan"):
+                           "nosqli_test", "rce_command", "post_recon", "local_privesc_check",
+                           "authenticated_scan"):
             return self._url(raw)
         if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec",
                            "kerberoast", "pass_the_hash", "dcsync",
                            "reverse_shell", "post_session", "local_exploit",
                            "port_scan", "ftp_enum", "smb_enum", "snmp_enum", "service_enum",
-                           "bruteforce", *NSE_ENUM_TYPES):
+                           "vhost_discovery", "bruteforce", *NSE_ENUM_TYPES):
             return self._hostport(raw)
         raise IntentRejected(f"no target validator for {intent_type}")
 
@@ -206,7 +207,7 @@ class IntentValidator:
     def _check_scope(self, target: str, intent_type: str) -> None:
         check = urlparse(target).hostname if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
                                                              "cmd_injection_test", "xss_test", "ssti_test", "lfi_test",
-                                                             "ssrf_test", "rce_command", "post_recon",
+                                                             "ssrf_test", "nosqli_test", "rce_command", "post_recon",
                                                              "local_privesc_check", "authenticated_scan") else target
         if check is None:
             raise IntentRejected("could not determine target host")
@@ -330,6 +331,24 @@ class IntentValidator:
         if intent_type == "ssrf_test":
             self._keys(payload, set())
             return {}
+        if intent_type == "nosqli_test":
+            self._keys(payload, {"data"})
+            data = payload.get("data")
+            if data is not None:
+                if not isinstance(data, str) or len(data) > 2048 or CONTROL.search(data):
+                    raise IntentRejected("nosqli_test data must be a short, control-free form string")
+                if not re.fullmatch(r"[A-Za-z0-9_.%+&=;\[\]\-]{0,2048}", data):
+                    raise IntentRejected("nosqli_test data contains unsupported characters")
+            return {"data": data} if data else {}
+        if intent_type == "vhost_discovery":
+            self._keys(payload, {"domain"})
+            domain = payload.get("domain")
+            if not isinstance(domain, str) or not domain.strip():
+                raise IntentRejected("vhost_discovery domain must be a non-empty string")
+            domain = domain.strip().strip(".")
+            if not is_safe_host(domain):
+                raise IntentRejected("vhost_discovery domain is invalid")
+            return {"domain": domain}
         if intent_type in ("exploit_check", "exploit_run"):
             allowed = {"module", "options"} | ({"payload", "command", "lhost", "lport"} if intent_type == "exploit_run" else set())
             self._keys(payload, allowed)

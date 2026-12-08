@@ -59,6 +59,8 @@ offensive:
     - ssti_test
     - lfi_test
     - ssrf_test
+    - nosqli_test
+    - vhost_discovery
     - exploit_check
     - exploit_run
     - rce_command
@@ -112,6 +114,8 @@ offensive:
     ssti_test: 300
     lfi_test: 120
     ssrf_test: 120
+    nosqli_test: 120
+    vhost_discovery: 300
     ftp_enum: 90
     smb_enum: 90
     snmp_enum: 90
