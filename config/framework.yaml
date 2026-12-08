@@ -66,6 +66,7 @@ offensive:
     - windows_privesc_check
     - hash_crack
     - ssh_privesc_check
+    - mattermost_harvest
     - exploit_check
     - exploit_run
     - rce_command
@@ -126,6 +127,7 @@ offensive:
     windows_privesc_check: 180
     hash_crack: 120
     ssh_privesc_check: 180
+    mattermost_harvest: 180
     ftp_enum: 90
     smb_enum: 90
     snmp_enum: 90

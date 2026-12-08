@@ -150,6 +150,8 @@ INTENT_TYPES: dict[str, IntentTypeSpec] = {
         IntentTypeSpec("ssh_privesc_check", "attack", "intrusive", "netexec",
                        "Enumerate Linux privilege-escalation paths over SSH (sudo/SUID/caps/docker + strings).",
                        enabled_setting="allow_post_exploitation"),
+        IntentTypeSpec("mattermost_harvest", "attack", "active_noisy", "curl",
+                       "Log into a Mattermost server and harvest credentials from chat posts via its REST API."),
         IntentTypeSpec("exploit_check", "attack", "intrusive", "msfconsole",
                        "Run a Metasploit module's non-exploiting `check` against one host."),
         IntentTypeSpec("exploit_run", "attack", "intrusive", "msfconsole",

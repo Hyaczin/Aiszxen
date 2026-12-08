@@ -123,7 +123,7 @@ class IntentValidator:
         if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
                            "cmd_injection_test", "xss_test", "ssti_test", "lfi_test", "ssrf_test",
                            "nosqli_test", "upload_test", "rce_command", "post_recon", "local_privesc_check",
-                           "authenticated_scan"):
+                           "authenticated_scan", "mattermost_harvest"):
             return self._url(raw)
         if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec",
                            "kerberoast", "pass_the_hash", "dcsync",
@@ -209,7 +209,8 @@ class IntentValidator:
         check = urlparse(target).hostname if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
                                                              "cmd_injection_test", "xss_test", "ssti_test", "lfi_test",
                                                              "ssrf_test", "nosqli_test", "upload_test", "rce_command",
-                                                             "post_recon", "local_privesc_check", "authenticated_scan") else target
+                                                             "post_recon", "local_privesc_check", "authenticated_scan",
+                                                             "mattermost_harvest") else target
         if check is None:
             raise IntentRejected("could not determine target host")
         if ":" in check and not check.startswith("["):
@@ -470,6 +471,15 @@ class IntentValidator:
             password = payload.get("password")
             if not isinstance(password, str) or not (1 <= len(password) <= 256) or CONTROL.search(password):
                 raise IntentRejected("ssh_privesc_check password must be 1-256 characters without control characters")
+            return {"username": username, "password": password}
+        if intent_type == "mattermost_harvest":
+            self._keys(payload, {"username", "password"})
+            username = payload.get("username")
+            if not isinstance(username, str) or not SAFE_USER.fullmatch(username):
+                raise IntentRejected("mattermost_harvest username is invalid")
+            password = payload.get("password")
+            if not isinstance(password, str) or not (1 <= len(password) <= 256) or CONTROL.search(password):
+                raise IntentRejected("mattermost_harvest password must be 1-256 characters without control characters")
             return {"username": username, "password": password}
         if intent_type == "kerberoast":
             self._keys(payload, {"domain", "username", "password"})

@@ -27,6 +27,7 @@ PRODUCES = {
     "windows_privesc_check": ["privesc"],
     "hash_crack": ["credential"],
     "ssh_privesc_check": ["privesc"],
+    "mattermost_harvest": ["credential"],
     "vhost_discovery": ["endpoint"],
     "smb_enum": ["share"],
     "nfs_enum": ["share"],

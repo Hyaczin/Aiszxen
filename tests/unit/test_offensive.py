@@ -556,6 +556,13 @@ def test_linux_privesc_helpers():
     assert _strings_16bit("Sample\nsu\n/usr/bin/find\n") == ["Sample", "su", "/usr/bin/find"]
 
 
+def test_harvest_credentials():
+    from aiszx.offensive.tools.adapters import _harvest_credentials
+    text = "Deploy Machine\nusername: jaeger\npassword: Sh0ppyBest@pp!\n"
+    creds = _harvest_credentials(text)
+    assert creds == [{"username": "jaeger", "password": "Sh0ppyBest@pp!"}]
+
+
 def _asset(kind, key, value):
     from aiszx.offensive.models import Asset
     return Asset(id=f"a-{kind}-{key}", task_id="t", kind=kind, key=key, value=value,

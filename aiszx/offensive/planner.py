@@ -71,7 +71,7 @@ class Planner:
             candidates = [c for c in candidates if c.type in
                           ("port_scan", "http_probe", "content_discovery", "vuln_scan", "sqli_test",
                            "cmd_injection_test", "xss_test", "ssti_test", "lfi_test", "ssrf_test",
-                           "nosqli_test", "vhost_discovery", "upload_test", "hash_crack",
+                           "nosqli_test", "vhost_discovery", "upload_test", "hash_crack", "mattermost_harvest",
                            "exploit_check", "rce_command", "post_recon", "local_privesc_check",
                            "reverse_shell", "post_session", "local_exploit", "authenticated_scan")]
         if self._llm.enabled:
@@ -395,6 +395,20 @@ class Planner:
                     confidence="low",
                     rationale=f"Attempt to crack the {htype} hash for {h.value.get('username') or 'an unknown user'}.",
                     anchors=[f"asset:hash:{h.key}"],
+                ))
+        for ep in assets.get("endpoint", []):
+            hostname = (urlparse(ep.value.get("url") or "").hostname or "").lower()
+            if not any(t in hostname for t in ("mattermost", "chat", "jira", "confluence")):
+                continue
+            for cred in assets.get("credential", []):
+                if not (cred.value.get("valid") and cred.value.get("password")):
+                    continue
+                candidates.append(IntentCandidate(
+                    type="mattermost_harvest", target=ep.value.get("url"),
+                    payload={"username": cred.value.get("username"), "password": cred.value.get("password")},
+                    confidence="medium",
+                    rationale=f"Harvest credentials from {hostname} using the validated account {cred.value.get('username')}.",
+                    anchors=[self._anchor(ep), f"asset:credential:{cred.key}"],
                 ))
         if self.config.allow_bruteforce and self.config.bruteforce_wordlist:
             host = task.pinned_address or task.target_name
