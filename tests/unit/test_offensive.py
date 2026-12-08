@@ -563,6 +563,13 @@ def test_harvest_credentials():
     assert creds == [{"username": "jaeger", "password": "Sh0ppyBest@pp!"}]
 
 
+def test_planner_probes_content_discovery_endpoints():
+    ep = _asset("endpoint", "http://x/login", {"url": "http://x/login", "status": 200, "source": "content_discovery"})
+    plan = Planner(_config()).plan(_task(phase="enum", objective="web"), _FakeStore([ep]))
+    types = [c.type for c in plan.candidates if c.target == "http://x/login"]
+    assert "http_probe" in types
+
+
 def _asset(kind, key, value):
     from aiszx.offensive.models import Asset
     return Asset(id=f"a-{kind}-{key}", task_id="t", kind=kind, key=key, value=value,

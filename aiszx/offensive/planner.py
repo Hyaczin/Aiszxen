@@ -150,6 +150,12 @@ class Planner:
         for asset in endpoints[:5]:
             url = asset.value.get("url") or ""
             anchor = [self._anchor(asset)]
+            if asset.value.get("source") == "content_discovery" and not asset.value.get("content_type"):
+                candidates.append(IntentCandidate(
+                    type="http_probe", target=url, payload={}, confidence="medium",
+                    rationale=f"Probe {url} to extract any login/search forms before injection testing.",
+                    anchors=anchor,
+                ))
             candidates.append(IntentCandidate(
                 type="content_discovery", target=url, payload={}, confidence="medium",
                 rationale=f"Enumerate content below {url} using a bounded wordlist.",
