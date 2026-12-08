@@ -64,6 +64,7 @@ def execute(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         "mimikatz_dump": mimikatz_dump,
         "windows_privesc_check": windows_privesc_check,
         "hash_crack": hash_crack,
+        "ssh_privesc_check": ssh_privesc_check,
         "exploit_check": exploit_check,
         "exploit_run": exploit_run,
         "credential_validation": credential_validation,
@@ -1151,6 +1152,78 @@ def hash_crack(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     outcome.limitations.append("not cracked with the available wordlist(s); try hashcat/crackstation")
     outcome.artifacts = {"cracked": False, "type": htype}
     return outcome
+
+
+_SSH_PRIVESC_CMDS = ("id; sudo -l 2>/dev/null; find / -perm -4000 -type f 2>/dev/null; "
+                     "getcap -r / 2>/dev/null; cat /etc/crontab 2>/dev/null")
+
+
+def ssh_privesc_check(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    host = _bare_host(intent.target)
+    out = ctx.artifact_dir(intent)
+    username = intent.payload["username"]
+    password = intent.payload["password"]
+    argv = ["ssh", host, "-u", username, "-p", password, "-x", _SSH_PRIVESC_CMDS]
+    result = ctx.run(Command(label="ssh_privesc_check", tool="netexec", argv=argv, targets=[host],
+                             redact=[password],
+                             timeout=ctx.app.config.offensive.timeouts.get("ssh_privesc_check", 180)),
+                     out_dir=out)
+    if result.status in ("unavailable", "timeout", "cancelled", "scope"):
+        return result
+    if not result.succeeded:
+        return result
+    text = ctx.read_text(result.stdout_path, 2_000_000) + "\n" + ctx.read_text(result.stderr_path, 500_000)
+    flags = _linux_privesc_flags(text)
+    sudo_binaries = _sudo_binaries(text)
+    strings_found: dict[str, list[str]] = {}
+    for binary in sudo_binaries[:2]:
+        argv2 = ["ssh", host, "-u", username, "-p", password, "-x", f"strings -el {binary} 2>/dev/null"]
+        r2 = ctx.run(Command(label="ssh_privesc_check", tool="netexec", argv=argv2, targets=[host],
+                             redact=[password],
+                             timeout=ctx.app.config.offensive.timeouts.get("ssh_privesc_check", 120)),
+                     out_dir=out)
+        if r2.succeeded:
+            strings_found[binary] = _strings_16bit(ctx.read_text(r2.stdout_path, 200_000))
+    result.status = "ok"
+    value = {"host": host, "flags": flags, "sudo_binaries": sudo_binaries,
+             "strings": strings_found, "evidence": _clip(text, 8000)}
+    result.facts.append(IntentFact("privesc.linux", value, "ssh_privesc_check"))
+    result.assets.append(AssetCandidate("privesc", f"privesc:{host}", value, sensitive=True))
+    result.summary = f"SSH privesc check on {host}: {len(flags)} flag(s), {len(sudo_binaries)} sudo binary(ies)"
+    result.sensitive = True
+    result.artifacts = {"host": host, "candidates": len(flags), "sudo_binaries": len(sudo_binaries)}
+    if not flags and not sudo_binaries:
+        result.limitations.append("no obvious Linux privesc candidates detected; this does not prove absence")
+    return result
+
+
+def _linux_privesc_flags(text: str) -> list[str]:
+    flags = []
+    if re.search(r"\(\s*docker\s*\)", text):
+        flags.append("member of the docker group")
+    if re.search(r"NOPASSWD|\(ALL|may run", text):
+        flags.append("sudo rules found")
+    if re.search(r"(?m)^/\S+$", text):
+        flags.append("SUID/sudo binaries found")
+    if re.search(r"cap_\w+", text):
+        flags.append("file capabilities found")
+    return flags
+
+
+def _sudo_binaries(text: str) -> list[str]:
+    binaries = []
+    for m in re.finditer(r"\(([A-Za-z0-9_.\-]+)\)\s*(NOPASSWD:\s*)?(/[\w./\-]+)", text):
+        binaries.append(m.group(3))
+    return list(dict.fromkeys(binaries))
+
+
+def _strings_16bit(text: str) -> list[str]:
+    found = []
+    for line in text.splitlines():
+        line = line.strip()
+        if 0 < len(line) <= 64 and re.fullmatch(r"[A-Za-z0-9_@./\- ]+", line):
+            found.append(line)
+    return found[:50]
 
 
 def cmd_injection_test(intent: Intent, ctx: ToolContext) -> ToolOutcome:

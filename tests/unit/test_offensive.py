@@ -534,6 +534,28 @@ def test_hash_crack_cracks_md5(monkeypatch, tmp_path):
     assert creds[0].value["password"] == "supersecret"
 
 
+def test_validator_accepts_ssh_privesc_when_enabled():
+    v = _validator(_config(allow_post_exploitation=True))
+    c = IntentCandidate(type="ssh_privesc_check", target="10.10.10.5",
+                        payload={"username": "deploy", "password": "p"}, rationale="x")
+    out = v.validate(c, mode="auto")
+    assert out.risk == "intrusive" and out.approval_required is True
+
+
+def test_linux_privesc_helpers():
+    from aiszx.offensive.tools.adapters import _linux_privesc_flags, _strings_16bit, _sudo_binaries
+    text = ("uid=1001(deploy) gid=1001(deploy) groups=1001(deploy),998(docker)\n"
+            "User deploy may run the following commands on shoppy:\n"
+            "    (deploy) /home/deploy/password-manager\n"
+            "/usr/bin/find\n"
+            "/usr/bin/python3 cap_setuid+ep\n")
+    flags = _linux_privesc_flags(text)
+    assert "member of the docker group" in flags
+    assert "sudo rules found" in flags
+    assert _sudo_binaries(text) == ["/home/deploy/password-manager"]
+    assert _strings_16bit("Sample\nsu\n/usr/bin/find\n") == ["Sample", "su", "/usr/bin/find"]
+
+
 def _asset(kind, key, value):
     from aiszx.offensive.models import Asset
     return Asset(id=f"a-{kind}-{key}", task_id="t", kind=kind, key=key, value=value,

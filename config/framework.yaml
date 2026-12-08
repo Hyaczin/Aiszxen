@@ -65,6 +65,7 @@ offensive:
     - mimikatz_dump
     - windows_privesc_check
     - hash_crack
+    - ssh_privesc_check
     - exploit_check
     - exploit_run
     - rce_command
@@ -124,6 +125,7 @@ offensive:
     mimikatz_dump: 180
     windows_privesc_check: 180
     hash_crack: 120
+    ssh_privesc_check: 180
     ftp_enum: 90
     smb_enum: 90
     snmp_enum: 90

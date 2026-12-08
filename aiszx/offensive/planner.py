@@ -342,6 +342,14 @@ class Planner:
                     rationale=f"Check {host} for common Windows privilege-escalation misconfigurations.",
                     anchors=[f"asset:credential:{cred.key}"],
                 ))
+            if protocol == "ssh":
+                candidates.append(IntentCandidate(
+                    type="ssh_privesc_check", target=host,
+                    payload={"username": cred.value.get("username"), "password": cred.value.get("password")},
+                    confidence="medium",
+                    rationale=f"Enumerate Linux privilege-escalation paths on {host} over SSH.",
+                    anchors=[f"asset:credential:{cred.key}"],
+                ))
             domain = cred.value.get("domain", "")
             if domain:
                 candidates.append(IntentCandidate(

@@ -130,7 +130,7 @@ class IntentValidator:
                            "reverse_shell", "post_session", "local_exploit",
                            "port_scan", "ftp_enum", "smb_enum", "snmp_enum", "service_enum",
                            "vhost_discovery", "bruteforce", "mimikatz_dump", "windows_privesc_check",
-                           "hash_crack", *NSE_ENUM_TYPES):
+                           "hash_crack", "ssh_privesc_check", *NSE_ENUM_TYPES):
             return self._hostport(raw)
         raise IntentRejected(f"no target validator for {intent_type}")
 
@@ -462,6 +462,15 @@ class IntentValidator:
             if username and (not isinstance(username, str) or not SAFE_USER.fullmatch(str(username))):
                 raise IntentRejected("hash_crack username is invalid")
             return {"hash": h, "type": htype, "username": username}
+        if intent_type == "ssh_privesc_check":
+            self._keys(payload, {"username", "password"})
+            username = payload.get("username")
+            if not isinstance(username, str) or not SAFE_USER.fullmatch(username):
+                raise IntentRejected("ssh_privesc_check username is invalid")
+            password = payload.get("password")
+            if not isinstance(password, str) or not (1 <= len(password) <= 256) or CONTROL.search(password):
+                raise IntentRejected("ssh_privesc_check password must be 1-256 characters without control characters")
+            return {"username": username, "password": password}
         if intent_type == "kerberoast":
             self._keys(payload, {"domain", "username", "password"})
             return self._domain_creds(payload)
