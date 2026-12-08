@@ -224,10 +224,17 @@ class OffensiveRunner:
         eng = self._engagement(task)
         policy = self.app.scope().policy(eng)
         msfrpc = self._msfrpc() if any(i.type in _MSF_SESSION_INTENTS for i in intents) else None
+        sessions: dict[str, str] = {}
+        for s in self.store.assets(task.id, kind="session"):
+            cookie = s.value.get("cookie")
+            host = s.value.get("host")
+            if cookie and host:
+                sessions[host] = cookie
         contexts: dict[str, ToolContext] = {}
         for intent in intents:
             ctx = ToolContext(self.app, task, eng, self.store, self.store.task_dir(task),
-                              cancel_event=self.cancel, progress=self.progress, policy=policy, msfrpc=msfrpc)
+                              cancel_event=self.cancel, progress=self.progress, policy=policy, msfrpc=msfrpc,
+                              session_cookies=sessions)
             contexts[intent.id] = ctx
             ctx.record_context(intent)  # main-thread write: preconditions before execution
         with ThreadPoolExecutor(max_workers=min(self.max_workers, len(intents))) as pool:

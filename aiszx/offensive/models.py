@@ -137,6 +137,8 @@ INTENT_TYPES: dict[str, IntentTypeSpec] = {
                        "Test a URL's query parameters for server-side request forgery via an out-of-band callback."),
         IntentTypeSpec("nosqli_test", "attack", "active_noisy", "curl",
                        "Test a login/search endpoint for NoSQL injection with a bounded payload set."),
+        IntentTypeSpec("upload_test", "attack", "active_noisy", "curl",
+                       "Upload a marker file to an upload form and check whether it is reachable/executable."),
         IntentTypeSpec("exploit_check", "attack", "intrusive", "msfconsole",
                        "Run a Metasploit module's non-exploiting `check` against one host."),
         IntentTypeSpec("exploit_run", "attack", "intrusive", "msfconsole",

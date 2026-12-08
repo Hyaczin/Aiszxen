@@ -438,6 +438,39 @@ def test_planner_proposes_vhost_discovery_for_hostname():
     assert "vhost_discovery" in types
 
 
+def test_validator_accepts_upload_test():
+    v = _validator()
+    c = IntentCandidate(type="upload_test", target="http://app.lab.local/upload",
+                        payload={"field": "avatar", "filename": "aiszx_test.php"}, rationale="x")
+    assert v.validate(c, mode="auto").risk == "active_noisy"
+
+
+def test_extract_forms_detects_file_input():
+    from aiszx.offensive.tools.adapters import _extract_forms
+    body = '<form action="/upload" method="post"><input type="file" name="avatar"><input type="submit"></form>'
+    forms = _extract_forms(body, "http://x/")
+    assert forms[0]["file_fields"] == ["avatar"]
+
+
+def test_dump_helpers():
+    from aiszx.offensive.tools.adapters import _dump_success, _extract_hashes
+    assert _dump_success('{"username":"josh","password":"6ebcea65320589ca4f2f1ce039975995"}') is True
+    assert _dump_success("no hashes here") is False
+    recs = _extract_hashes('{"username":"admin","password":"23c6877d9e2b564ef8b32c3a23de27b2"},'
+                           '{"username":"josh","password":"6ebcea65320589ca4f2f1ce039975995"}')
+    assert [r["hash"] for r in recs] == ["23c6877d9e2b564ef8b32c3a23de27b2", "6ebcea65320589ca4f2f1ce039975995"]
+
+
+def test_cookie_helper():
+    from aiszx.offensive.tools.adapters import _cookie
+
+    class Ctx:
+        session_cookies = {"10.10.10.5": "sid=abc"}
+
+    assert _cookie(Ctx(), "10.10.10.5") == "sid=abc"
+    assert _cookie(Ctx(), "other.host") is None
+
+
 def _asset(kind, key, value):
     from aiszx.offensive.models import Asset
     return Asset(id=f"a-{kind}-{key}", task_id="t", kind=kind, key=key, value=value,
@@ -472,7 +505,7 @@ def test_extract_forms_and_links():
             '<input name="username"><input type="password" name="password"></form></html>')
     assert _extract_forms(body, "http://era.htb/") == [
         {"url": "http://era.htb/auth", "method": "POST",
-         "fields": [{"name": "username"}, {"name": "password"}]},
+         "fields": [{"name": "username"}, {"name": "password"}], "file_fields": []},
     ]
     assert _extract_links(body, "http://era.htb/") == ["http://era.htb/login"]
 

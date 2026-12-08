@@ -122,7 +122,7 @@ class IntentValidator:
             raise IntentRejected("target is empty, too long or contains control characters")
         if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
                            "cmd_injection_test", "xss_test", "ssti_test", "lfi_test", "ssrf_test",
-                           "nosqli_test", "rce_command", "post_recon", "local_privesc_check",
+                           "nosqli_test", "upload_test", "rce_command", "post_recon", "local_privesc_check",
                            "authenticated_scan"):
             return self._url(raw)
         if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec",
@@ -207,8 +207,8 @@ class IntentValidator:
     def _check_scope(self, target: str, intent_type: str) -> None:
         check = urlparse(target).hostname if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
                                                              "cmd_injection_test", "xss_test", "ssti_test", "lfi_test",
-                                                             "ssrf_test", "nosqli_test", "rce_command", "post_recon",
-                                                             "local_privesc_check", "authenticated_scan") else target
+                                                             "ssrf_test", "nosqli_test", "upload_test", "rce_command",
+                                                             "post_recon", "local_privesc_check", "authenticated_scan") else target
         if check is None:
             raise IntentRejected("could not determine target host")
         if ":" in check and not check.startswith("["):
@@ -340,6 +340,15 @@ class IntentValidator:
                 if not re.fullmatch(r"[A-Za-z0-9_.%+&=;\[\]\-]{0,2048}", data):
                     raise IntentRejected("nosqli_test data contains unsupported characters")
             return {"data": data} if data else {}
+        if intent_type == "upload_test":
+            self._keys(payload, {"field", "filename"})
+            field = str(payload.get("field") or "file")
+            if not re.fullmatch(r"[A-Za-z0-9_.\-]{1,128}", field):
+                raise IntentRejected("upload_test field is invalid")
+            filename = str(payload.get("filename") or "aiszx_test.php")
+            if not re.fullmatch(r"[A-Za-z0-9_.\-]{1,128}\.php", filename):
+                raise IntentRejected("upload_test filename must be a .php name")
+            return {"field": field, "filename": filename}
         if intent_type == "vhost_discovery":
             self._keys(payload, {"domain"})
             domain = payload.get("domain")

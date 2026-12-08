@@ -71,7 +71,7 @@ class Planner:
             candidates = [c for c in candidates if c.type in
                           ("port_scan", "http_probe", "content_discovery", "vuln_scan", "sqli_test",
                            "cmd_injection_test", "xss_test", "ssti_test", "lfi_test", "ssrf_test",
-                           "nosqli_test", "vhost_discovery",
+                           "nosqli_test", "vhost_discovery", "upload_test",
                            "exploit_check", "rce_command", "post_recon", "local_privesc_check",
                            "reverse_shell", "post_session", "local_exploit", "authenticated_scan")]
         if self._llm.enabled:
@@ -230,6 +230,16 @@ class Planner:
                 payload={"domain": base}, confidence="low",
                 rationale=f"Fuzz subdomains of {base} for additional virtual hosts.",
             ))
+        for form in assets.get("parameter", [])[:10]:
+            url = form.value.get("url")
+            file_fields = form.value.get("file_fields") or []
+            if url and file_fields:
+                candidates.append(IntentCandidate(
+                    type="upload_test", target=url,
+                    payload={"field": file_fields[0], "filename": "aiszx_test.php"}, confidence="low",
+                    rationale=f"Test the file upload field {file_fields[0]} on {url} for unrestricted upload.",
+                    anchors=[self._anchor(form)],
+                ))
         if not candidates:
             notes.append("no eligible services or web endpoints for enumeration")
         return candidates

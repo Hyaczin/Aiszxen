@@ -22,6 +22,7 @@ PRODUCES = {
     "lfi_test": ["vulnerability"],
     "ssrf_test": ["vulnerability"],
     "nosqli_test": ["vulnerability", "session"],
+    "upload_test": ["vulnerability", "foothold"],
     "vhost_discovery": ["endpoint"],
     "smb_enum": ["share"],
     "nfs_enum": ["share"],

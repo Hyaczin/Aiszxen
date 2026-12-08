@@ -69,7 +69,8 @@ class ToolOutcome:
 
 class ToolContext:
     def __init__(self, app, task: Task, engagement: Engagement, store: OffensiveStore, run_dir: Path, *,
-                 cancel_event=None, progress=None, policy=None, msfrpc=None) -> None:
+                 cancel_event=None, progress=None, policy=None, msfrpc=None,
+                 session_cookies: dict[str, str] | None = None) -> None:
         self.app = app
         self.task = task
         self.engagement = engagement
@@ -79,6 +80,7 @@ class ToolContext:
         self.progress = progress or (lambda s: None)
         self.policy = policy  # precomputed scope policy: keeps tool execution off the database
         self.msfrpc = msfrpc  # Metasploit RPC client for session-based intents (may be None)
+        self.session_cookies = session_cookies or {}  # host -> session cookie, for authenticated re-entry
         self._resolve = inventory_tool_resolver(app)
         self._resolutions: dict[str, Any] = {}
 
