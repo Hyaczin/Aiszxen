@@ -307,6 +307,12 @@ class _FakeStore:
     def credentials_for(self, target_id: str) -> list:
         return self._credentials
 
+    def intents(self, task_id: str) -> list:
+        return []
+
+    def findings(self, task_id: str) -> list:
+        return []
+
 
 def test_planner_recon_proposes_web_roots():
     plan = Planner(_config()).plan(_task(phase="recon", objective="web"), _FakeStore([]))
@@ -328,6 +334,24 @@ def test_planner_recon_probes_hostname_target():
     targets = {c.target for c in plan.candidates}
     assert "http://shoppy.htb/" in targets and "https://shoppy.htb/" in targets
     assert "http://10.10.10.5/" in targets  # the pinned IP root is still probed
+
+
+def test_planner_drops_out_of_phase_llm_proposals():
+    class FakeLlm:
+        enabled = True
+
+        def propose(self, task, context, phase):
+            return [
+                IntentCandidate(type="lfi_test", target="http://x/?f=1", payload={}, rationale="r", source="llm"),
+                IntentCandidate(type="vuln_scan", target="http://x/", payload={}, rationale="r", source="llm"),
+            ]
+
+    plan = Planner(_config())
+    plan._llm = FakeLlm()
+    result = plan.plan(_task(phase="recon", objective="web"), _FakeStore([]))
+    types = {c.type for c in result.candidates}
+    assert "lfi_test" not in types and "vuln_scan" not in types
+    assert any("out-of-phase" in n for n in result.notes)
 
 
 def _asset(kind, key, value):
