@@ -589,6 +589,16 @@ def test_target_repin_changes_address(services, config, db):
     assert "10.10.10.9" in result.current_addresses
 
 
+def test_planner_probes_links_and_session_redirects():
+    link = _asset("endpoint", "http://x/search", {"url": "http://x/search", "status": None, "discovered": "link"})
+    sess = _asset("session", "session:x", {"host": "x", "cookie": "sid=1", "via": "nosql"})
+    redir = _asset("endpoint", "http://x/admin", {"url": "http://x/admin", "status": 302, "source": "content_discovery"})
+    plan = Planner(_config()).plan(_task(phase="enum", objective="web"), _FakeStore([link, sess, redir]))
+    types = {c.target: c.type for c in plan.candidates}
+    assert types.get("http://x/search") == "http_probe"
+    assert types.get("http://x/admin") == "http_probe"
+
+
 def _asset(kind, key, value):
     from aiszx.offensive.models import Asset
     return Asset(id=f"a-{kind}-{key}", task_id="t", kind=kind, key=key, value=value,

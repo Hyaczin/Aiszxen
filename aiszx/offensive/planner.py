@@ -234,6 +234,17 @@ class Planner:
                 rationale=f"Test the form fields of {url} for NoSQL injection with a bounded request profile.",
                 anchors=anchor,
             ))
+        for asset in assets.get("endpoint", [])[:30]:
+            url = asset.value.get("url") or ""
+            value = asset.value
+            is_link = value.get("discovered") == "link" and value.get("status") is None
+            is_redirect = value.get("status") in (301, 302, 303, 307, 308) and not value.get("content_type")
+            if is_link or (assets.get("session") and is_redirect):
+                candidates.append(IntentCandidate(
+                    type="http_probe", target=url, payload={}, confidence="medium",
+                    rationale=f"Probe {url} to extract any login/search forms.",
+                    anchors=[self._anchor(asset)],
+                ))
         base = task.target_name
         if base and not self._is_ip(base):
             candidates.append(IntentCandidate(
