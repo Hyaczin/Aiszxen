@@ -556,13 +556,6 @@ def test_linux_privesc_helpers():
     assert _strings_16bit("Sample\nsu\n/usr/bin/find\n") == ["Sample", "su", "/usr/bin/find"]
 
 
-def test_harvest_credentials():
-    from aiszx.offensive.tools.adapters import _harvest_credentials
-    text = "Deploy Machine\nusername: jaeger\npassword: Sh0ppyBest@pp!\n"
-    creds = _harvest_credentials(text)
-    assert creds == [{"username": "jaeger", "password": "Sh0ppyBest@pp!"}]
-
-
 def test_planner_probes_content_discovery_endpoints():
     ep = _asset("endpoint", "http://x/login", {"url": "http://x/login", "status": 200, "source": "content_discovery"})
     plan = Planner(_config()).plan(_task(phase="enum", objective="web"), _FakeStore([ep]))

@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-label="Aiszxen social preview">
+  <defs>
+    <clipPath id="tile"><rect x="864" y="150" width="320" height="320" rx="58"/></clipPath>
+    <clipPath id="frame"><rect width="1280" height="640"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <!-- Canvas -->
+    <rect width="1280" height="640" fill="#efe9de"/>
+
+    <!-- Right-hand logo tile: faulted anticline (strata folded into an A, offset at the crest). -->
+    <g clip-path="url(#tile)">
+      <rect x="864" y="150" width="320" height="320" fill="#efe9de"/>
+      <g transform="translate(864,150) scale(1.6)">
+        <path d="M0 112 L100 36 L100 50 L200 126 L200 150 L100 82 L100 68 L0 136 Z" fill="#d9b98a"/>
+        <path d="M0 136 L100 68 L100 82 L200 150 L200 174 L100 114 L100 100 L0 160 Z" fill="#bf7f45"/>
+        <path d="M0 160 L100 100 L100 114 L200 174 L200 198 L100 146 L100 132 L0 184 Z" fill="#8c4f33"/>
+        <path d="M0 184 L100 132 L100 146 L200 198 L200 200 L0 200 Z" fill="#3f4a52"/>
+        <rect x="32" y="84" width="120" height="8" rx="4" fill="#efe9de"/>
+      </g>
+    </g>
+
+    <!-- Eyebrow -->
+    <text x="118" y="116" font-family="Georgia, 'Times New Roman', serif" font-size="30" letter-spacing="10" font-weight="700" fill="#8c4f33">SURVEY &#183; EXCAVATE &#183; ASSAY</text>
+
+    <!-- Wordmark -->
+    <text x="112" y="268" font-family="Georgia, 'Times New Roman', serif" font-size="150" font-weight="400" fill="#2b3139">Aiszxen</text>
+
+    <!-- Rule -->
+    <rect x="120" y="312" width="104" height="6" rx="3" fill="#bf7f45"/>
+
+    <!-- Tagline -->
+    <text font-family="'Segoe UI', Arial, sans-serif" font-size="42" fill="#3f4a52">
+      <tspan x="120" y="388">Layer-by-layer reconnaissance and</tspan>
+      <tspan x="120" y="444">enumeration for authorised penetration</tspan>
+      <tspan x="120" y="500">testing, with evidence for every find.</tspan>
+    </text>
+
+    <!-- Footer URL -->
+    <text x="1160" y="556" text-anchor="end" font-family="'Segoe UI', Arial, sans-serif" font-size="28" fill="#9c8f79">github.com/Hyaczin/Aiszxen</text>
+
+    <!-- Bottom strata band -->
+    <path d="M0 596 C 320 572, 640 620, 1280 584 L1280 640 L0 640 Z" fill="#d9b98a"/>
+    <path d="M0 614 C 360 596, 720 634, 1280 606 L1280 640 L0 640 Z" fill="#bf7f45"/>
+    <path d="M0 630 C 400 620, 820 642, 1280 626 L1280 640 L0 640 Z" fill="#8c4f33"/>
+  </g>
+</svg>
