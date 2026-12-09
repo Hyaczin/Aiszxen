@@ -708,7 +708,7 @@ _NOSQL_PAYLOADS = (
     "admin' || ''=='",
     "admin' || 1==1",
 )
-_NOSQL_DUMP_PAYLOADS = ("' || 1==1 || '", "' || 'a'=='a", "' || '1'=='1")
+_NOSQL_DUMP_PAYLOADS = ("'; return '' == '", "' || 1==1 || '", "' || 'a'=='a")
 _NOSQL_ERROR_MARKERS = ("wrong credentials", "wrong password", "invalid credentials",
                         "access denied", "login failed", "user not found", "incorrect",
                         "unauthorized", "authentication failed")
