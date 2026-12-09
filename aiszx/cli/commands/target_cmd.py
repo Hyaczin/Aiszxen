@@ -39,6 +39,11 @@ def register(sub: argparse._SubParsersAction, common: argparse.ArgumentParser) -
     rf.add_argument("target")
     rf.set_defaults(handler=cmd_refresh)
 
+    rp = tsub.add_parser("repin", parents=[common], help="re-point a target to a new IP (adds it to scope)")
+    rp.add_argument("target")
+    rp.add_argument("ip", help="new IP address")
+    rp.set_defaults(handler=cmd_repin)
+
     rm = tsub.add_parser("remove", parents=[common], help="archive a target (default) or permanently purge it",
                          description="Archiving hides the target but keeps its workspace and history; "
                                      "`target add` reactivates it. --purge deletes the workspace and all records.")
@@ -138,6 +143,21 @@ def cmd_refresh(ctx: AppContext, args: argparse.Namespace) -> int:
     print(f"  after : {', '.join(sorted(after)) or '(not resolved)'}")
     if before and before != after:
         print("  address changed — re-run your recon/offensive commands to use the new address")
+    return 0
+
+
+def cmd_repin(ctx: AppContext, args: argparse.Namespace) -> int:
+    from aiszx.targets.scope import INCLUDE
+
+    eng = ctx.engagements().get(engagement_slug(ctx, args))
+    scope = ctx.scope()
+    outcome = scope.add(eng, args.ip, INCLUDE, note="HTB re-pin")
+    print(f"scope: {'added' if outcome.created else 'already present'} include {outcome.rule.describe()}")
+    if outcome.created:
+        scope.write_mirror(eng)
+    t = ctx.targets().repin(eng, args.target, args.ip)
+    print(f"re-pinned {t.canonical}: {', '.join(t.current_addresses)}")
+    print(f"reminder: update /etc/hosts ->  {args.ip}  {t.canonical}")
     return 0
 
 

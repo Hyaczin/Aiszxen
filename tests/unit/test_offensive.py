@@ -582,6 +582,13 @@ def test_interesting_skips_static_assets():
     assert Planner._interesting(login) is True
 
 
+def test_target_repin_changes_address(services, config, db):
+    services["scope"].add(services["default"], "10.10.10.0/24")
+    services["targets"].add("default", "10.10.10.5")
+    result = services["targets"].repin(services["default"], "10.10.10.5", "10.10.10.9")
+    assert "10.10.10.9" in result.current_addresses
+
+
 def _asset(kind, key, value):
     from aiszx.offensive.models import Asset
     return Asset(id=f"a-{kind}-{key}", task_id="t", kind=kind, key=key, value=value,

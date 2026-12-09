@@ -248,6 +248,28 @@ class TargetManager:
         )
 
     # -- removal -------------------------------------------------------------
+    def repin(self, engagement: Engagement, raw: str, address: str) -> Target:
+        """Re-point a target at a new address (e.g. an HTB box re-lease), without DNS resolution."""
+        target = self.get(engagement, raw)
+        addr = ipaddress.ip_address(address)
+        decision = self.scope.policy(engagement).evaluate(target.identity, [str(addr)])
+        if not decision.in_scope:
+            raise ScopeError(f"{addr} is out of scope; add a rule first (`scope add {addr}`)")
+        now = iso()
+        with self.db.transaction():
+            self.db.execute(
+                "INSERT INTO target_addresses (id, target_id, address, family, source, in_scope, first_seen, last_seen)"
+                " VALUES (?, ?, ?, ?, 'manual', 1, ?, ?)"
+                " ON CONFLICT (target_id, address) DO UPDATE SET last_seen = excluded.last_seen,"
+                " in_scope = excluded.in_scope, source = excluded.source",
+                (new_id(), target.id, str(addr), addr.version, now, now),
+            )
+            record_event(self.db, "target.repin", actor=self.actor, engagement_id=engagement.id,
+                         target_id=target.id, canonical=target.canonical, address=str(addr))
+        result = self.get(engagement, raw)
+        self.write_mirror(result)
+        return result
+
     def archive(self, engagement: Engagement, raw: str) -> tuple[Target, bool]:
         target = self.get(engagement, raw)
         if target.status == "archived":
