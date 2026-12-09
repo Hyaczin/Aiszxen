@@ -21,7 +21,7 @@
     </g>
 
     <!-- Eyebrow -->
-    <text x="118" y="116" font-family="Georgia, 'Times New Roman', serif" font-size="30" letter-spacing="10" font-weight="700" fill="#8c4f33">SURVEY &#183; EXCAVATE &#183; ASSAY</text>
+    <text x="118" y="116" font-family="Georgia, 'Times New Roman', serif" font-size="27" letter-spacing="7" font-weight="700" fill="#8c4f33">SURVEY &#183; EXCAVATE &#183; ASSAY &#183; EXPLOIT</text>
 
     <!-- Wordmark -->
     <text x="112" y="268" font-family="Georgia, 'Times New Roman', serif" font-size="150" font-weight="400" fill="#2b3139">Aiszxen</text>
@@ -31,9 +31,9 @@
 
     <!-- Tagline -->
     <text font-family="'Segoe UI', Arial, sans-serif" font-size="42" fill="#3f4a52">
-      <tspan x="120" y="388">Layer-by-layer reconnaissance and</tspan>
-      <tspan x="120" y="444">enumeration for authorised penetration</tspan>
-      <tspan x="120" y="500">testing, with evidence for every find.</tspan>
+      <tspan x="120" y="388">Reconnaissance, enumeration and</tspan>
+      <tspan x="120" y="444">bounded, approval-gated exploitation</tspan>
+      <tspan x="120" y="500">for authorised penetration testing.</tspan>
     </text>
 
     <!-- Footer URL -->
