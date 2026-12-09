@@ -2132,7 +2132,7 @@ def _extract_forms(body: str, base_url: str) -> list[dict]:
             if nm:
                 file_fields.append(nm.group(1))
         action_url = urljoin(base_url, action.group(1).strip()) if action else base_url
-        forms.append({"url": action_url, "method": (method.group(1) or "get").upper(),
+        forms.append({"url": action_url, "method": (method.group(1) if method else "get").upper(),
                       "fields": fields, "file_fields": file_fields})
     return forms
 

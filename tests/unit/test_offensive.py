@@ -599,6 +599,13 @@ def test_planner_probes_links_and_session_redirects():
     assert types.get("http://x/admin") == "http_probe"
 
 
+def test_extract_forms_defaults_method_to_get():
+    from aiszx.offensive.tools.adapters import _extract_forms
+    body = '<form action="/search"><input name="q"></form>'
+    forms = _extract_forms(body, "http://x/")
+    assert forms[0]["method"] == "GET"
+
+
 def _asset(kind, key, value):
     from aiszx.offensive.models import Asset
     return Asset(id=f"a-{kind}-{key}", task_id="t", kind=kind, key=key, value=value,
