@@ -8,6 +8,7 @@ import sys
 from aiszx.app import AppContext
 from aiszx.cli.commands import engagement_slug, help_handler
 from aiszx.cli.output import emit_json, format_decision, kv, table
+from aiszx.core.errors import AiszxError
 from aiszx.targets.engagements import ACTIVE
 
 
@@ -42,6 +43,8 @@ def register(sub: argparse._SubParsersAction, common: argparse.ArgumentParser) -
     rp = tsub.add_parser("repin", parents=[common], help="re-point a target to a new IP (adds it to scope)")
     rp.add_argument("target")
     rp.add_argument("ip", help="new IP address")
+    rp.add_argument("--hosts", help="extra hostnames to write (space or comma separated)")
+    rp.add_argument("--hosts-section", help="insert under this /etc/hosts comment section (e.g. '# lab machines')")
     rp.set_defaults(handler=cmd_repin)
 
     rm = tsub.add_parser("remove", parents=[common], help="archive a target (default) or permanently purge it",
@@ -146,6 +149,23 @@ def cmd_refresh(ctx: AppContext, args: argparse.Namespace) -> int:
     return 0
 
 
+def _update_hosts(section: str, ip: str, names: list[str]) -> None:
+    import subprocess
+
+    try:
+        with open("/etc/hosts", encoding="utf-8") as fh:
+            lines = fh.readlines()
+    except OSError as exc:
+        raise AiszxError(f"cannot read /etc/hosts: {exc}")
+    lines = [line for line in lines if not any(n in line.split() for n in names)]
+    entry = " ".join([ip] + names) + "\n"
+    idx = next((i for i, line in enumerate(lines) if line.strip() == section.strip()), None)
+    lines.insert(idx + 1 if idx is not None else len(lines), entry)
+    proc = subprocess.run(["sudo", "tee", "/etc/hosts"], input="".join(lines), text=True, capture_output=True)
+    if proc.returncode != 0:
+        raise AiszxError(f"sudo tee /etc/hosts failed: {proc.stderr.strip() or proc.returncode}")
+
+
 def cmd_repin(ctx: AppContext, args: argparse.Namespace) -> int:
     from aiszx.targets.scope import INCLUDE
 
@@ -157,7 +177,15 @@ def cmd_repin(ctx: AppContext, args: argparse.Namespace) -> int:
         scope.write_mirror(eng)
     t = ctx.targets().repin(eng, args.target, args.ip)
     print(f"re-pinned {t.canonical}: {', '.join(t.current_addresses)}")
-    print(f"reminder: update /etc/hosts ->  {args.ip}  {t.canonical}")
+    names = [t.canonical] + ctx.targets().vhost_names(t)
+    if args.hosts:
+        names += [h.strip() for h in args.hosts.replace(",", " ").split() if h.strip()]
+    names = list(dict.fromkeys(names))
+    if args.hosts_section:
+        _update_hosts(args.hosts_section, args.ip, names)
+        print(f"/etc/hosts: {args.ip} {' '.join(names)}")
+    else:
+        print(f"reminder: update /etc/hosts ->  {args.ip}  {' '.join(names)}")
     return 0
 
 
