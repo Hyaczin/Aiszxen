@@ -577,6 +577,18 @@ def test_planner_skips_redirect_endpoints_for_probe():
     assert "http_probe" not in types
 
 
+def test_interesting_skips_static_assets():
+    from aiszx.offensive.planner import Planner
+    css = _asset("endpoint", "http://x/css", {"url": "http://x/css", "status": 200, "source": "content_discovery"})
+    ico = _asset("endpoint", "http://x/favicon.ico", {"url": "http://x/favicon.ico", "status": 200})
+    login = _asset("endpoint", "http://x/login", {"url": "http://x/login", "status": 200, "source": "content_discovery"})
+    redir = _asset("endpoint", "http://x/admin", {"url": "http://x/admin", "status": 302})
+    assert Planner._interesting(css) is False
+    assert Planner._interesting(ico) is False
+    assert Planner._interesting(redir) is False
+    assert Planner._interesting(login) is True
+
+
 def _asset(kind, key, value):
     from aiszx.offensive.models import Asset
     return Asset(id=f"a-{kind}-{key}", task_id="t", kind=kind, key=key, value=value,

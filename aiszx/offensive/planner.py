@@ -147,7 +147,15 @@ class Planner:
                 anchors=anchors,
             ))
         endpoints = [a for a in assets.get("endpoint", []) if self._interesting(a)]
-        for asset in endpoints[:20]:
+        root = next((a for a in endpoints if (urlparse(a.value.get("url") or "").path or "/").rstrip("/") == ""), None)
+        if root:
+            root_url = root.value.get("url") or ""
+            candidates.append(IntentCandidate(
+                type="content_discovery", target=root_url, payload={}, confidence="medium",
+                rationale=f"Enumerate content below {root_url} using a bounded wordlist.",
+                anchors=[self._anchor(root)],
+            ))
+        for asset in endpoints[:15]:
             url = asset.value.get("url") or ""
             anchor = [self._anchor(asset)]
             if (asset.value.get("source") == "content_discovery"
@@ -158,11 +166,6 @@ class Planner:
                     rationale=f"Probe {url} to extract any login/search forms before injection testing.",
                     anchors=anchor,
                 ))
-            candidates.append(IntentCandidate(
-                type="content_discovery", target=url, payload={}, confidence="medium",
-                rationale=f"Enumerate content below {url} using a bounded wordlist.",
-                anchors=anchor,
-            ))
             candidates.append(IntentCandidate(
                 type="vuln_scan", target=url, payload={"severities": list(self.config.nuclei_severities)},
                 confidence="medium",
@@ -524,7 +527,14 @@ class Planner:
     def _interesting(asset: Asset) -> bool:
         status = asset.value.get("status")
         ctype = (asset.value.get("content_type") or "").lower()
-        return status in (200, 201, 204, 301, 302, 307, 308, 401, 403) and (
+        url = (asset.value.get("url") or "").lower()
+        segments = [s for s in (urlparse(url).path or "/").split("/") if s]
+        if any(s in ("css", "js", "images", "img", "fonts", "assets", "static", "media") for s in segments):
+            return False
+        if any(url.endswith(e) for e in (".css", ".js", ".ico", ".png", ".jpg", ".jpeg", ".gif",
+                                         ".svg", ".woff", ".ttf", ".woff2", ".map", ".txt")):
+            return False
+        return status in (200, 201, 204, 401, 403) and (
             not ctype or any(t in ctype for t in ("html", "text", "json", "xml", "javascript")))
 
     @staticmethod
