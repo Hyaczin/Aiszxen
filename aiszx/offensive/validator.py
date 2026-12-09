@@ -334,14 +334,17 @@ class IntentValidator:
             self._keys(payload, set())
             return {}
         if intent_type == "nosqli_test":
-            self._keys(payload, {"data"})
+            self._keys(payload, {"data", "method"})
             data = payload.get("data")
             if data is not None:
                 if not isinstance(data, str) or len(data) > 2048 or CONTROL.search(data):
                     raise IntentRejected("nosqli_test data must be a short, control-free form string")
                 if not re.fullmatch(r"[A-Za-z0-9_.%+&=;\[\]\-]{0,2048}", data):
                     raise IntentRejected("nosqli_test data contains unsupported characters")
-            return {"data": data} if data else {}
+            method = str(payload.get("method", "POST")).upper()
+            if method not in ("GET", "POST"):
+                raise IntentRejected("nosqli_test method must be GET or POST")
+            return {**({"data": data} if data else {}), "method": method}
         if intent_type == "upload_test":
             self._keys(payload, {"field", "filename"})
             field = str(payload.get("field") or "file")

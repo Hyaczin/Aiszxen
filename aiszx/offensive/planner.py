@@ -230,7 +230,8 @@ class Planner:
                 anchors=anchor,
             ))
             candidates.append(IntentCandidate(
-                type="nosqli_test", target=url, payload={"data": data}, confidence="low",
+                type="nosqli_test", target=url,
+                payload={"data": data, "method": form.value.get("method", "POST")}, confidence="low",
                 rationale=f"Test the form fields of {url} for NoSQL injection with a bounded request profile.",
                 anchors=anchor,
             ))

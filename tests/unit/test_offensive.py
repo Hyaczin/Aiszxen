@@ -606,6 +606,14 @@ def test_extract_forms_defaults_method_to_get():
     assert forms[0]["method"] == "GET"
 
 
+def test_validator_accepts_nosqli_get_method():
+    v = _validator()
+    c = IntentCandidate(type="nosqli_test", target="http://app.lab.local/search",
+                        payload={"data": "username=1", "method": "GET"}, rationale="x")
+    out = v.validate(c, mode="auto")
+    assert out.payload["method"] == "GET"
+
+
 def _asset(kind, key, value):
     from aiszx.offensive.models import Asset
     return Asset(id=f"a-{kind}-{key}", task_id="t", kind=kind, key=key, value=value,
