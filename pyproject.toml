@@ -1,0 +1,19 @@
+[tool.ruff]
+# Python 3.11 is the project floor (see install.sh and ci.yml).
+target-version = "py311"
+line-length = 120
+exclude = [".venv", "research", "contrib"]
+
+[tool.ruff.lint]
+# Enforced in CI (`ruff check`):
+#   F        pyflakes — unused/undefined/import errors (the original gate)
+#   E4/E7/E9 pycodestyle — syntax errors, indentation, the high-signal subset
+#   W        pycodestyle — whitespace/newline hygiene
+#   B        bugbear — correctness footguns (raise-from, zip strict, duplicate values, ...)
+select = ["F", "E4", "E7", "E9", "W", "B"]
+
+# Deliberately not enabled yet (assessed, flagged, left as follow-ups):
+#   UP  pyupgrade — 70 hits (mostly safe, but UP017 datetime.utcnow->timezone.utc is semantic)
+#   I   isort    — 33 unsorted-import hits (mechanical churn, no runtime effect)
+#   S   bandit   — 1255 hits, almost all intentional for a pentest tool
+#                  (asserts in tests, 0.0.0.0 OOB listener, msfrpc default creds, MD5 cracking)

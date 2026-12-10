@@ -30,7 +30,7 @@ ALLOWED_PROTOCOLS = ("smb", "ldap", "winrm", "ssh", "ftp", "mssql", "mysql")
 NSE_ENUM_TYPES = ("ssh_enum", "ldap_enum", "mysql_enum", "nfs_enum", "redis_enum",
                   "mongodb_enum", "smtp_enum", "mssql_enum", "rdp_enum", "rpc_enum")
 ALLOWED_MSF_OPTIONS = {
-    "RHOSTS", "RPORT", "RPORT", "TARGETURI", "URI", "SSL", "VHOST", "DOMAIN", "USERNAME", "PASSWORD",
+    "RHOSTS", "RPORT", "TARGETURI", "URI", "SSL", "VHOST", "DOMAIN", "USERNAME", "PASSWORD",
     "SMBUser", "SMBPass", "SMBDomain", "CMD", "LHOST", "LPORT", "PAYLOAD", "TARGET",
 }
 ALLOWED_MSF_PAYLOADS = {"cmd/unix/generic", "cmd/windows/generic"}
@@ -122,7 +122,7 @@ class IntentValidator:
             raise IntentRejected("target is empty, too long or contains control characters")
         if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
                            "cmd_injection_test", "xss_test", "ssti_test", "lfi_test", "ssrf_test",
-                           "nosqli_test", "upload_test", "rce_command", "post_recon", "local_privesc_check",
+                           "nosqli_test", "xxe_test", "upload_test", "rce_command", "post_recon", "local_privesc_check",
                            "authenticated_scan", "mattermost_harvest"):
             return self._url(raw)
         if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec",
@@ -208,7 +208,7 @@ class IntentValidator:
     def _check_scope(self, target: str, intent_type: str) -> None:
         check = urlparse(target).hostname if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
                                                              "cmd_injection_test", "xss_test", "ssti_test", "lfi_test",
-                                                             "ssrf_test", "nosqli_test", "upload_test", "rce_command",
+                                                             "ssrf_test", "nosqli_test", "xxe_test", "upload_test", "rce_command",
                                                              "post_recon", "local_privesc_check", "authenticated_scan",
                                                              "mattermost_harvest") else target
         if check is None:
@@ -328,13 +328,16 @@ class IntentValidator:
                     raise IntentRejected("ssti_test data contains unsupported characters")
             return {"data": data} if data else {}
         if intent_type == "lfi_test":
-            self._keys(payload, set())
-            return {}
+            self._keys(payload, {"payload"})
+            return self._injection_override("lfi_test", payload.get("payload"))
         if intent_type == "ssrf_test":
             self._keys(payload, set())
             return {}
+        if intent_type == "xxe_test":
+            self._keys(payload, set())
+            return {}
         if intent_type == "nosqli_test":
-            self._keys(payload, {"data", "method"})
+            self._keys(payload, {"data", "method", "payload"})
             data = payload.get("data")
             if data is not None:
                 if not isinstance(data, str) or len(data) > 2048 or CONTROL.search(data):
@@ -344,7 +347,8 @@ class IntentValidator:
             method = str(payload.get("method", "POST")).upper()
             if method not in ("GET", "POST"):
                 raise IntentRejected("nosqli_test method must be GET or POST")
-            return {**({"data": data} if data else {}), "method": method}
+            override = self._injection_override("nosqli_test", payload.get("payload"))
+            return {**({"data": data} if data else {}), "method": method, **override}
         if intent_type == "upload_test":
             self._keys(payload, {"field", "filename"})
             field = str(payload.get("field") or "file")
@@ -580,6 +584,17 @@ class IntentValidator:
         unknown = set(payload) - allowed
         if unknown:
             raise IntentRejected(f"unsupported payload key(s): {', '.join(sorted(unknown))}")
+
+    @staticmethod
+    def _injection_override(intent_type: str, value: Any) -> dict[str, str]:
+        """Validate an optional analyst/LLM-proposed injection string (tried before registry payloads)."""
+        if value is None:
+            return {}
+        if not isinstance(value, str) or not (1 <= len(value) <= 512) or CONTROL.search(value):
+            raise IntentRejected(f"{intent_type} payload must be 1-512 characters without control characters")
+        if not re.fullmatch(r"[!-~ ]{1,512}", value):
+            raise IntentRejected(f"{intent_type} payload contains unsupported characters")
+        return {"payload": value}
 
 
 def risk_allowed_by_ceiling(risk: str, ceiling: str) -> bool:

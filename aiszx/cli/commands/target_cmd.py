@@ -156,7 +156,7 @@ def _update_hosts(section: str, ip: str, names: list[str]) -> None:
         with open("/etc/hosts", encoding="utf-8") as fh:
             lines = fh.readlines()
     except OSError as exc:
-        raise AiszxError(f"cannot read /etc/hosts: {exc}")
+        raise AiszxError(f"cannot read /etc/hosts: {exc}") from exc
     lines = [line for line in lines if not any(n in line.split() for n in names)]
     entry = " ".join([ip] + names) + "\n"
     idx = next((i for i, line in enumerate(lines) if line.strip() == section.strip()), None)

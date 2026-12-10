@@ -1192,3 +1192,7 @@ Concurrency follows the orchestrator's pattern: worker threads run the tool (sub
 ### 24.6 Deviations from the research notes
 
 The design in `research/` describes a much larger agentic loop. This implementation keeps the safety-critical core (planner, validator, adapters, approvals, graph). The finding-verification gate (confirmed-asset promotion) and a constrained LLM proposer are implemented; automatic retries remain deferred.
+
+### 24.7 Knowledge pack and `xxe_test`
+
+`config/techniques.yaml` is the declarative home for web-attack payload/marker knowledge (see `docs/knowledge/attack-paths.md` for the box → technique → adapter map). `xxe_test` adds an in-band + out-of-band XML external entity check modelled on `ssrf_test` + `oob.py`; the other technique entries (phar deserialisation, JWT `alg:none`, prototype pollution, log/mail poisoning, etc.) are knowledge-only until their adapters land. The authenticated AD milestone (ACL abuse, ADCS, delegation, relay) remains deferred — see §20.2.

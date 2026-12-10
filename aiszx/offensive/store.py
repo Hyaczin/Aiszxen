@@ -591,7 +591,7 @@ class OffensiveStore:
                           })
             if intent_id:
                 self.add_edge(task.id, f"intent:{intent_id}", f"finding:{fid}", "produces")
-            for ref in draft.evidence:
+            for _ref in draft.evidence:
                 self.add_edge(task.id, f"finding:{fid}", f"fact:{intent_id}:0", "supports")
             return fid, created
 

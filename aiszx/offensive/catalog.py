@@ -22,6 +22,7 @@ PRODUCES = {
     "lfi_test": ["vulnerability"],
     "ssrf_test": ["vulnerability"],
     "nosqli_test": ["vulnerability", "session"],
+    "xxe_test": ["vulnerability"],
     "upload_test": ["vulnerability", "foothold"],
     "mimikatz_dump": ["hash", "credential"],
     "windows_privesc_check": ["privesc"],

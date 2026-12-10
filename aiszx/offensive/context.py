@@ -7,7 +7,9 @@ produces), the graph state, and what was recently tried — not a flat asset dum
 
 from __future__ import annotations
 
+from aiszx.core.errors import ConfigError
 from aiszx.offensive.catalog import tool_catalog
+from aiszx.offensive.techniques import get_techniques
 
 
 def summarize(task, assets, intents, findings) -> str:
@@ -29,6 +31,18 @@ def summarize(task, assets, intents, findings) -> str:
     for t in tool_catalog():
         produces = ", ".join(t["produces"]) or "-"
         lines.append(f"  {t['type']} ({t['phase']}, {t['risk']}): {t['description'][:64]} -> {produces}")
+    lines.append("Known attack techniques (name -> intent: payloads):")
+    try:
+        techniques = get_techniques().dump()
+    except ConfigError:
+        techniques = []
+    if techniques:
+        for t in techniques:
+            det = f" detect={t['detect']}" if t.get("detect") else ""
+            payloads = ", ".join(t.get("payloads") or []) or "(dynamic)"
+            lines.append(f"  {t['name']} -> {t['intent']}{det}: {payloads}")
+    else:
+        lines.append("  (no technique registry loaded)")
     lines.append("Observed assets:")
     if not by_kind:
         lines.append("  (none)")
@@ -39,8 +53,13 @@ def summarize(task, assets, intents, findings) -> str:
     if recent:
         lines.append("Recent intents:")
         for intent in recent:
-            summary = (intent.result or {}).get("summary") or ""
-            lines.append(f"  {intent.type} {intent.target} [{intent.state}] {summary[:80]}")
+            result = intent.result or {}
+            summary = result.get("summary") or ""
+            line = f"  {intent.type} {intent.target} [{intent.state}] {summary[:80]}"
+            excerpt = (result.get("artifacts") or {}).get("response_excerpt")
+            if excerpt:
+                line += f"  response: {excerpt[:200]}"
+            lines.append(line)
 
     if findings:
         fsum = ", ".join(f"{f['classification'].split('_')[0]}:{f['title'][:40]}" for f in findings[:20])

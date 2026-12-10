@@ -26,7 +26,43 @@ from aiszx.offensive.models import (
 from aiszx.offensive.planner import Planner
 from aiszx.offensive.runner import OffensiveRunner
 from aiszx.offensive.store import OffensiveStore
+from aiszx.offensive.techniques import load_techniques
 from aiszx.offensive.validator import IntentRejected, IntentValidator
+
+
+def test_technique_registry_is_modular_and_reusable():
+    """Payloads/markers are declarative registry entries, not adapter one-offs."""
+    reg = load_techniques()
+    assert {"nosqli_auth_bypass", "nosqli_data_dump", "lfi_file_read"} <= set(reg.techniques)
+
+    dump = reg.get("nosqli_data_dump")
+    assert dump is not None
+    assert dump.detect == "md5_hash"
+    assert "'; return '' == '" in dump.payloads
+
+    lfi = reg.get("lfi_file_read")
+    assert lfi is not None
+    assert lfi.intent == "lfi_test"
+    assert "root:x:0:0" in lfi.markers
+
+    nosql = reg.for_intent("nosqli_test")
+    assert [t.name for t in nosql] == ["nosqli_auth_bypass", "nosqli_data_dump"]
+
+
+def test_xxe_and_knowledge_techniques_registered():
+    """The web knowledge pack ships as declarative registry entries, not adapter one-offs."""
+    reg = load_techniques()
+    assert {"xxe_inband", "xxe_oob", "php_filter_chain", "path_traversal_file_read",
+            "log_poisoning_lfi", "mail_poisoning_lfi", "phar_deserialization",
+            "type_juggling_bypass", "jwt_none_alg", "prototype_pollution_node",
+            "blind_xss_oob", "reset_host_poisoning", "rate_limit_header_bypass",
+            "git_dir_exposure"} <= set(reg.techniques)
+
+    xxe = reg.for_intent("xxe_test")
+    assert [t.name for t in xxe] == ["xxe_inband", "xxe_oob"]
+    assert "{CALLBACK}" in reg.get("xxe_oob").payloads[0]
+    assert "root:x:0:0" in reg.get("xxe_inband").markers
+    assert "AISZX_LOG_MARKER" in reg.get("log_poisoning_lfi").markers
 
 
 def _config(**overrides) -> OffensiveConfig:
@@ -181,6 +217,14 @@ def test_validator_accepts_lfi_test():
 def test_validator_accepts_ssrf_test():
     v = _validator()
     candidate = IntentCandidate(type="ssrf_test", target="http://app.lab.local/fetch?url=1",
+                                payload={}, rationale="x")
+    out = v.validate(candidate, mode="auto")
+    assert out.risk == "active_noisy"
+
+
+def test_validator_accepts_xxe_test():
+    v = _validator()
+    candidate = IntentCandidate(type="xxe_test", target="http://app.lab.local/api/parse",
                                 payload={}, rationale="x")
     out = v.validate(candidate, mode="auto")
     assert out.risk == "active_noisy"
@@ -421,11 +465,13 @@ def test_validator_accepts_nosqli_and_vhost():
 
 def test_nosql_helpers():
     from aiszx.offensive.tools.adapters import _nosql_success, _parse_ffuf, _username_field
+    from aiszx.offensive.techniques import load_techniques
+    markers = load_techniques().get("nosqli_auth_bypass").error_markers
     assert _username_field([("username", "1"), ("password", "2")]) == "username"
     assert _username_field([("email", "1"), ("pass", "2")]) == "email"
-    assert _nosql_success(302, "/admin", "connect.sid=abc", "wrong credentials") is True
-    assert _nosql_success(200, None, None, "Wrong Credentials") is False
-    assert _nosql_success(200, None, "sid=abc", "welcome back") is True
+    assert _nosql_success(302, "/admin", "connect.sid=abc", "wrong credentials", markers) is True
+    assert _nosql_success(200, None, None, "Wrong Credentials", markers) is False
+    assert _nosql_success(200, None, "sid=abc", "welcome back", markers) is True
     assert _parse_ffuf('{"results": [{"host": "mattermost.shoppy.htb", "status": 200, "length": 3122}]}') \
         == [{"host": "mattermost.shoppy.htb", "status": 200, "size": 3122}]
 
@@ -612,6 +658,51 @@ def test_validator_accepts_nosqli_get_method():
                         payload={"data": "username=1", "method": "GET"}, rationale="x")
     out = v.validate(c, mode="auto")
     assert out.payload["method"] == "GET"
+
+
+def test_validator_accepts_injection_payload_override():
+    v = _validator()
+    c = IntentCandidate(type="nosqli_test", target="http://app.lab.local/search",
+                        payload={"data": "username=1", "method": "GET", "payload": "'; return '' == '"},
+                        rationale="x")
+    out = v.validate(c, mode="auto")
+    assert out.payload["payload"] == "'; return '' == '"
+
+    c2 = IntentCandidate(type="lfi_test", target="http://app.lab.local/page?file=1",
+                         payload={"payload": "../../../../etc/passwd"}, rationale="x")
+    assert v.validate(c2, mode="auto").payload["payload"] == "../../../../etc/passwd"
+
+
+def test_validator_rejects_injection_payload_override_with_control_chars():
+    v = _validator()
+    c = IntentCandidate(type="nosqli_test", target="http://app.lab.local/search",
+                        payload={"data": "username=1", "payload": "bad\x00payload"}, rationale="x")
+    with pytest.raises(IntentRejected, match="control"):
+        v.validate(c, mode="auto")
+
+
+def test_response_excerpt_is_bounded_and_control_free():
+    from aiszx.offensive.tools.adapters import _excerpt
+
+    body = "line1\x00line2\tline3\n" + ("x" * 1000)
+    out = _excerpt(body)
+    assert len(out) <= 400
+    assert "\x00" not in out and "\t" not in out and "\n" not in out
+    assert out.startswith("line1 line2 line3")
+    assert _excerpt("") == ""
+
+
+def test_context_summarize_surfaces_response_excerpt():
+    from types import SimpleNamespace
+
+    from aiszx.offensive.context import summarize
+
+    task = SimpleNamespace(target_name="app.lab.local", phase="attack", objective="web", goal="g", plan=None)
+    intent = SimpleNamespace(type="nosqli_test", target="http://app.lab.local/search", state="completed",
+                             result={"summary": "no data dump with the bounded payload set",
+                                     "artifacts": {"response_excerpt": "login failed: bad $where"}})
+    text = summarize(task, [], [intent], [])
+    assert "response: login failed: bad $where" in text
 
 
 def _asset(kind, key, value):

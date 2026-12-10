@@ -60,6 +60,7 @@ offensive:
     - lfi_test
     - ssrf_test
     - nosqli_test
+    - xxe_test
     - vhost_discovery
     - upload_test
     - mimikatz_dump
@@ -121,6 +122,7 @@ offensive:
     lfi_test: 120
     ssrf_test: 120
     nosqli_test: 120
+    xxe_test: 120
     vhost_discovery: 300
     upload_test: 120
     mimikatz_dump: 180

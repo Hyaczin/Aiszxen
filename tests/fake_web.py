@@ -60,7 +60,7 @@ def main() -> int:
     elif tool == "eyewitness":
         out = Path(opt(args, "-d"))
         (out / "screens").mkdir(parents=True)
-        for i, url in enumerate(Path(opt(args, "-f")).read_text().split()):
+        for i, _url in enumerate(Path(opt(args, "-f")).read_text().split()):
             (out / "screens" / f"shot{i}.png").write_bytes(b"\x89PNG\r\n\x1a\nfake")
         (out / "report.html").write_text("<html>report</html>")
     elif tool == "openssl":

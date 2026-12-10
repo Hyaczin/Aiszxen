@@ -63,17 +63,21 @@ def _draft(asset: Asset) -> FindingDraft | None:
         )
     if kind == "vulnerability":
         vtype = value.get("type")
-        if vtype in ("sqli", "cmdi"):
+        if vtype in ("sqli", "cmdi", "xxe"):
+            label = {"sqli": "SQL", "cmdi": "Command", "xxe": "XXE"}[vtype]
+            recommendation = {"sqli": "Use parameterised queries / input validation.",
+                              "cmdi": "Validate and sanitise input; avoid shelling out with user data.",
+                              "xxe": "Disable external entity / DTD resolution in the XML parser."}[vtype]
             return FindingDraft(
                 rule_id="OFF-INJ-001",
-                title=f"{'SQL' if vtype == 'sqli' else 'Command'} injection confirmed on {value.get('url')}",
+                title=f"{label} injection confirmed on {value.get('url')}",
                 severity="high", confidence="high", classification=CONFIRMED,
                 description=value.get("evidence") or f"A {vtype} injection was confirmed.",
                 impact="Data exfiltration or remote code execution.",
-                recommendation="Use parameterised queries / input validation.",
+                recommendation=recommendation,
                 next_steps=["Confirm the exploit depth and impact."],
                 service_key=value.get("url"), location=value.get("url"),
-                discriminator=value.get("parameter") or "", details=value,
+                discriminator=value.get("parameter") or value.get("mode") or "", details=value,
             )
         cve = value.get("cve")
         severity = value.get("severity") or "info"

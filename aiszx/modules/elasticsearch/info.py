@@ -31,7 +31,7 @@ def parse_cat_indices(text: str) -> list[dict]:
     if not lines or "index" not in lines[0]:
         return []
     header = lines[0]
-    return [dict(zip(header, row)) for row in lines[1:] if len(row) == len(header)]
+    return [dict(zip(header, row, strict=False)) for row in lines[1:] if len(row) == len(header)]
 
 
 class ElasticsearchInfo(Module):

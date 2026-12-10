@@ -21,3 +21,4 @@
 | 17 | Constrained LLM agent mode: LLM proposer + bounded LLM approver (`offensive.llm.approval_enabled` + `approval_risk_ceiling`); intrusive/destructive stay human | **done** |
 | 18 | Authenticated scanning: operator credential store (`credential add`), `auth_required` detection, `authenticated_scan` (HTTP basic-auth re-scan) + service credential validation | **done** |
 | 19 | Web depth (XSS): `xss_test` via dalfox against query params and forms (reflected XSS) | **done** |
+| 20 | Web knowledge pack + `xxe_test`: declarative technique registry entries (XXE in-band/OOB, PHP filter chains, path traversal, log/mail poisoning, phar deserialisation, type juggling, JWT `alg:none`, prototype pollution, blind XSS, host-header poisoning, rate-limit bypass, `.git` exposure), `xxe_test` intent+adapter, and forward-looking AD/web assessment rules ([attack-paths](knowledge/attack-paths.md)) | **done** |

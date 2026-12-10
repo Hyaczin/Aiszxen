@@ -548,3 +548,122 @@ def elasticsearch_open(k: Knowledge) -> list[FindingDraft]:
         next_steps=["Confirm the exposure with the system owner; do not read documents without explicit authorisation"],
         service_key=_svc_key(o.url), evidence=[o], details=o.value if isinstance(o.value, dict) else {})
         for o in k.find("elasticsearch.unauthenticated")]
+
+
+@rule("ADCS-001")
+def adcs_esc(k: Knowledge) -> list[FindingDraft]:
+    """Active Directory Certificate Services template vulnerable to an ESC attack.
+
+    Forward-looking: fires once the authenticated ``ldap.adcs`` module emits
+    ``adcs.vulnerable_template`` (a list of {template, esc, description} objects).
+    """
+    out = []
+    for o in k.find("adcs.vulnerable_template"):
+        for item in (o.value or []):
+            esc = item.get("esc") or "ESC"
+            template = item.get("template") or "unknown"
+            out.append(FindingDraft(
+                "ADCS-001", f"ADCS template {template} vulnerable to {esc}", "high", "high", CONFIRMED,
+                f"The certificate template {template} is misconfigured and exploitable via {esc}.",
+                impact="An attacker who can enrol can obtain a certificate that authenticates as another identity "
+                       "(potentially a domain administrator).",
+                recommendation=f"Remediate the {esc} misconfiguration on {template} (enrolment permissions, subject "
+                               "name, EKU and manager approval).",
+                next_steps=[f"Review the {esc} configuration for {template} and any issued certificates"],
+                service_key=_svc_key(o.url), discriminator=str(template), evidence=[o], details=item))
+    return out
+
+
+@rule("SMB-007")
+def smb_secret_files(k: Knowledge) -> list[FindingDraft]:
+    """Secret-bearing artefacts found by read-only share triage.
+
+    Forward-looking: fires once the ``smb.share_triage`` module emits ``smb.secret_files`` (a list
+    of {share, file} objects such as .psafe3, .kdbx, .xlsx, Ansible Vault headers, .git).
+    """
+    out = []
+    for o in k.find("smb.secret_files"):
+        for item in (o.value or []):
+            share = item.get("share") or "?"
+            filename = item.get("file") or "?"
+            out.append(FindingDraft(
+                "SMB-007", f"Secret-bearing file {filename} on share {share}", "medium", "high", CONFIRMED,
+                f"The file {filename} on share {share} matches a credential/configuration material pattern.",
+                impact="Credential or configuration material on a readable share can enable lateral movement or "
+                       "escalation once processed offline.",
+                recommendation=f"Remove or restrict access to {filename} on {share}.",
+                next_steps=[f"Review {filename} (read-only) for usable credential material"],
+                service_key="tcp/445", discriminator=f"{share}/{filename}", evidence=[o], details=item))
+    return out
+
+
+@rule("HTTP-009")
+def http_git_exposed(k: Knowledge) -> list[FindingDraft]:
+    """Exposed .git repository.
+
+    Forward-looking: fires once the ``http.git_exposure`` module emits ``http.git_exposed`` (a dict
+    with the reachable /.git/ URL and recovered objects) for a target.
+    """
+    out = []
+    for o in k.find("http.git_exposed"):
+        v = o.value if isinstance(o.value, dict) else {}
+        url = v.get("url") or o.url
+        out.append(FindingDraft(
+            "HTTP-009", "Exposed .git repository", "high", "high", CONFIRMED,
+            f"{url} serves the /.git/ directory, allowing repository object and history recovery.",
+            impact="Source code, configuration and historical secrets may be reconstructed.",
+            recommendation="Block access to /.git/ (web server rule) and rotate any exposed secrets.",
+            next_steps=[f"Recover and review the repository at {url} (read-only) for credentials and endpoints"],
+            location=url, service_key=_svc_key(o.url), evidence=[o], details=v))
+    return out
+
+
+@rule("KERB-001")
+def kerberos_posture(k: Knowledge) -> list[FindingDraft]:
+    """Kerberos/AD posture that changes the attack surface.
+
+    Forward-looking: fires once the ``kerberos.posture`` module emits ``kerberos.posture`` (a dict
+    with ntlm_disabled / pkinit_supported / clock_skew / weak_delegation flags).
+    """
+    out = []
+    for o in k.find("kerberos.posture"):
+        v = o.value if isinstance(o.value, dict) else {}
+        if v.get("ntlm_disabled"):
+            out.append(FindingDraft(
+                "KERB-001", "NTLM disabled (Kerberos-only) environment", "info", "high", CONFIRMED,
+                "The domain requires Kerberos; NTLM-based authentication is disabled.",
+                impact="Relay and pass-the-hash attacks that rely on NTLM are less effective; Kerberos-based attacks "
+                       "(Kerberoasting, AS-REP roasting, delegation) become more relevant.",
+                recommendation="Keep NTLM disabled; review service accounts with SPNs and delegation settings.",
+                next_steps=["Prioritise Kerberos-focused enumeration (SPNs, delegation) within scope"],
+                service_key=_svc_key(o.url), discriminator="ntlm_disabled", evidence=[o], details=v))
+        if v.get("weak_delegation"):
+            out.append(FindingDraft(
+                "KERB-001", "Weak Kerberos delegation configured", "medium", "high", CONFIRMED,
+                f"Delegation that can be abused is configured: {v.get('weak_delegation')}.",
+                impact="Delegation can allow impersonation of a service account to other services (S4U abuse).",
+                recommendation="Replace unconstrained delegation with resource-based constrained delegation.",
+                next_steps=["Map the accounts with delegation rights and the services they can reach"],
+                service_key=_svc_key(o.url), discriminator="weak_delegation", evidence=[o], details=v))
+    return out
+
+
+@rule("JWT-001")
+def jwt_alg_none(k: Knowledge) -> list[FindingDraft]:
+    """JWT accepted with the ``alg: none`` header (empty signature).
+
+    Forward-looking: fires once the ``jwt_test`` intent emits ``jwt.alg_none`` (a truthy value
+    recording that a token with no signature was accepted).
+    """
+    out = []
+    for o in k.find("jwt.alg_none"):
+        if not o.value:
+            continue
+        out.append(FindingDraft(
+            "JWT-001", "JWT signature bypass (alg=none) accepted", "high", "high", CONFIRMED,
+            "A JSON Web Token with the alg=none header (no signature) was accepted by the application.",
+            impact="An attacker can forge arbitrary identity claims by stripping the signature.",
+            recommendation="Reject alg=none and pin the expected signing algorithm per audience.",
+            next_steps=["Confirm which claims can be forged and their privilege level"],
+            location=o.url, service_key=_svc_key(o.url), evidence=[o]))
+    return out
