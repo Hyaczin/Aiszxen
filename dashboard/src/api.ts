@@ -1,0 +1,69 @@
+import { useCallback, useEffect, useState } from "react";
+
+const part = encodeURIComponent;
+export const api = {
+  overview: () => "/api/engagements",
+  engagement: (slug: string) => `/api/engagements/${part(slug)}`,
+  report: (slug: string, target: string) => `/api/engagements/${part(slug)}/targets/${part(target)}/report`,
+  evidence: (slug: string, target: string) => `/api/engagements/${part(slug)}/targets/${part(target)}/evidence`,
+};
+
+export interface LoadError {
+  notFound: boolean;
+  message: string;
+}
+
+async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
+  const fail = (message: string, notFound = false): never => {
+    throw { notFound, message } satisfies LoadError;
+  };
+  let response: Response;
+  try {
+    response = await fetch(url, { signal, cache: "no-store", headers: { Accept: "application/json" } });
+  } catch {
+    return fail("The dashboard server did not answer.");
+  }
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    body = undefined;
+  }
+  if (response.status === 404) return fail("Not found.", true);
+  if (!response.ok) {
+    const detail = (body as { message?: unknown } | undefined)?.message;
+    return fail(`The server answered with status ${response.status}.${typeof detail === "string" ? ` ${detail}` : ""}`);
+  }
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return fail("The server's answer could not be read.");
+  }
+  return body as T;
+}
+
+export interface Resource<T> {
+  data?: T;
+  /** When `data` was received. Nothing refreshes by itself. */
+  at?: Date;
+  error?: LoadError;
+  loading: boolean;
+  reload: () => void;
+}
+
+/** Loads once. Loads again only when the person asks; earlier data stays if that fails. */
+export function useResource<T>(url: string): Resource<T> {
+  const [state, setState] = useState<Omit<Resource<T>, "reload"> & { url: string }>({ url, loading: true });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    setState((s) => (s.url === url ? { ...s, loading: true } : { url, loading: true }));
+    getJson<T>(url, abort.signal).then(
+      (data) => !abort.signal.aborted && setState({ url, data, at: new Date(), loading: false }),
+      (error: LoadError) => !abort.signal.aborted && setState((s) => ({ ...s, error, loading: false })),
+    );
+    return () => abort.abort();
+  }, [url, attempt]);
+
+  const reload = useCallback(() => setAttempt((n) => n + 1), []);
+  return { ...(state.url === url ? state : { loading: true }), reload };
+}
