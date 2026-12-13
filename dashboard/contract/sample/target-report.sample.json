@@ -1,0 +1,267 @@
+{
+  "_comment": "SAMPLE DATA for frontend development. Faithful to aiszx.reporting.builder output. All text here is already redactor-processed; [REDACTED] is the real mask string. Values are invented lab data, safe to display.",
+  "schema_version": 2,
+  "meta": {
+    "generated_at": "2026-12-11T20:14:03Z",
+    "framework_version": "1.2.2",
+    "target": "10.10.11.42",
+    "engagement": "htb-labs",
+    "operator": "operator",
+    "redactions": 2,
+    "paths_relative_to": "target directory"
+  },
+  "engagement": { "slug": "htb-labs", "name": "HTB labs" },
+  "scope": {
+    "state": "in_scope",
+    "decision": { "in_scope": true },
+    "includes": [ { "action": "include", "value": "10.10.11.42" } ],
+    "excludes": [],
+    "at_execution": true,
+    "changed_since": false
+  },
+  "target": {
+    "canonical": "10.10.11.42",
+    "kind": "ipv4",
+    "status": "active",
+    "source": "manual",
+    "created_at": "2026-12-11T19:40:00Z",
+    "hostnames": ["lab-host.htb"],
+    "os_guesses": ["Linux 5.x"],
+    "runs": [
+      { "run_id": "R-20261211-2", "command": "full", "profile": "default", "status": "completed",
+        "started_at": "2026-12-11T19:50:11Z", "ended_at": "2026-12-11T20:14:03Z", "summary": {} }
+    ]
+  },
+  "hosts": {
+    "run_id": "R-20261211-2",
+    "entries": [
+      { "address": "10.10.11.42", "status": "up", "method": "echo-reply", "reason": "icmp",
+        "hostnames": ["lab-host.htb"], "os": ["Linux 5.x"] }
+    ]
+  },
+  "ports": {
+    "entries": [
+      { "protocol": "tcp", "port": 22,  "state": "open", "reason": "syn-ack", "uncertain": false,
+        "service": "ssh",  "scope": "in_scope", "checked": true,  "run_id": "R-20261211-2" },
+      { "protocol": "tcp", "port": 80,  "state": "open", "reason": "syn-ack", "uncertain": false,
+        "service": "http", "scope": "in_scope", "checked": true,  "run_id": "R-20261211-2" },
+      { "protocol": "tcp", "port": 445, "state": "open", "reason": "syn-ack", "uncertain": false,
+        "service": "smb",  "scope": "in_scope", "checked": true,  "run_id": "R-20261211-2" },
+      { "protocol": "udp", "port": 161, "state": "open|filtered", "reason": "no-response", "uncertain": true,
+        "service": "snmp", "scope": "undecided", "checked": false, "run_id": "R-20261211-2" }
+    ],
+    "coverage": [
+      { "protocol": "tcp", "scanned": true,  "run_id": "R-20261211-2", "profile": "default" },
+      { "protocol": "udp", "scanned": true,  "run_id": "R-20261211-2", "profile": "top-udp" }
+    ],
+    "open": 3,
+    "uncertain": 1
+  },
+  "services": {
+    "entries": [
+      { "service": "tcp/80", "address": "10.10.11.42", "state": "open", "name": "http",
+        "product": "Apache httpd", "version": "2.4.52", "extrainfo": "(Ubuntu)", "tunnel": null,
+        "confidence": "high", "method": "probed", "categories": ["web"], "cpes": ["cpe:/a:apache:http_server:2.4.52"],
+        "banner": "Apache/2.4.52 (Ubuntu)", "scripts": [] },
+      { "service": "tcp/22", "address": "10.10.11.42", "state": "open", "name": "ssh",
+        "product": "OpenSSH", "version": "8.9p1", "extrainfo": "Ubuntu-3", "tunnel": null,
+        "confidence": "high", "method": "probed", "categories": ["remote-access"], "cpes": [],
+        "banner": "OpenSSH 8.9p1", "scripts": [] }
+    ]
+  },
+  "web": {
+    "endpoints": [ { "url": "http://10.10.11.42/", "status": 200, "title": "Lab Host", "server": "Apache/2.4.52", "set_cookie": "session=[REDACTED]" } ],
+    "resources": [ { "path": "/admin/", "status": 401 }, { "path": "/.git/", "status": 200 } ]
+  },
+  "enumeration": {
+    "families": [
+      { "family": "web", "units": [
+          { "module": "web.content", "unit": "gobuster", "run_id": "R-20261211-2",
+            "description": "content discovery", "summary": "2 paths of interest (/admin/, /.git/)",
+            "observations": [ { "key": "path", "value": "/.git/", "url": "http://10.10.11.42/.git/" } ],
+            "limitations": [], "evidence_count": 1, "newer_attempt": null } ] }
+    ]
+  },
+  "_comment_evidence": "This is the report MODEL's evidence section (entries + withheld). The /evidence ENDPOINT reshapes it into from_report + raw_files; see evidence.sample.json. The server strips every 'path' before it reaches the browser.",
+  "evidence": {
+    "entries": [
+      { "id": "ev_1", "run_id": "R-20261211-2", "module": "web.gobuster", "unit": "content",
+        "kind": "parsed", "sha256": "3a1f…", "size": 2048, "description": "gobuster content discovery",
+        "protected": false },
+      { "id": "ev_2", "run_id": "R-20261211-2", "module": "recon.nmap", "unit": "service",
+        "kind": "raw", "sha256": "9b21…", "size": 40960, "description": "nmap -sV raw output",
+        "protected": false },
+      { "id": "ev_3", "run_id": "R-20261211-2", "module": "assessment", "unit": null,
+        "kind": "screenshot", "sha256": "c04e…", "size": 18240, "description": "home page screenshot",
+        "protected": true }
+    ],
+    "withheld": 1
+  },
+  "findings": {
+    "groups": [
+      {
+        "classification": "confirmed_observation",
+        "label": "Confirmed observations",
+        "explanation": "Directly observed facts. Verified by the tool output referenced.",
+        "entries": [
+          {
+            "id": "F-0001", "rule_id": "WEB-GIT-001", "title": "Exposed .git repository",
+            "severity": "high", "confidence": "high", "classification": "confirmed_observation",
+            "tool_classification": "confirmed_observation", "analyst_classification": null, "analyst_notes": null,
+            "status": "open", "service": "tcp/80", "location": "http://10.10.11.42/.git/",
+            "where": "tcp/80", "description": "The web root exposes a readable .git directory.",
+            "impact": "Source code and history, possibly including secrets, can be reconstructed.",
+            "recommendation": "Block access to .git or remove it from the web root.",
+            "next_steps": ["Dump the repository with git-dumper and review history for credentials."],
+            "evidence": [ { "run_id": "R-20261211-2", "file_count": 1 } ],
+            "details": { "recovered_config_line": "db_password=[REDACTED]" },
+            "first_seen_at": "2026-12-11T20:01:00Z", "last_seen_at": "2026-12-11T20:01:00Z",
+            "priority": 71
+          }
+        ]
+      },
+      {
+        "classification": "potential_vulnerability",
+        "label": "Potential vulnerabilities",
+        "explanation": "Configurations known to enable attacks; impact depends on context.",
+        "entries": [
+          {
+            "id": "F-0002", "rule_id": "SMB-SIGN-001", "title": "SMB signing not required",
+            "severity": "medium", "confidence": "high", "classification": "potential_vulnerability",
+            "tool_classification": "potential_vulnerability", "analyst_classification": null, "analyst_notes": null,
+            "status": "open", "service": "tcp/445", "location": "10.10.11.42",
+            "where": "tcp/445", "description": "The SMB service does not require message signing.",
+            "impact": "Enables relay attacks in an Active Directory context.",
+            "recommendation": "Require SMB signing on the server.",
+            "next_steps": [], "evidence": [], "details": {},
+            "first_seen_at": "2026-12-11T20:05:00Z", "last_seen_at": "2026-12-11T20:05:00Z",
+            "priority": 52
+          }
+        ]
+      },
+      {
+        "classification": "unverified_hypothesis",
+        "label": "Unverified hypotheses",
+        "explanation": "Inferred (for example from a version number). NOT verified; treat as leads.",
+        "entries": [
+          {
+            "id": "F-0003", "rule_id": "VER-001", "title": "OpenSSH 8.9p1: public exploit titles match the version family",
+            "severity": "info", "confidence": "low", "classification": "unverified_hypothesis",
+            "tool_classification": "unverified_hypothesis", "analyst_classification": null, "analyst_notes": null,
+            "status": "open", "service": "tcp/22", "location": "10.10.11.42",
+            "where": "tcp/22", "description": "searchsploit returned titles matching the version family.",
+            "impact": "Lead only; not verified against this host.", "recommendation": "Manually verify applicability.",
+            "next_steps": [], "evidence": [], "details": {},
+            "first_seen_at": "2026-12-11T20:08:00Z", "last_seen_at": "2026-12-11T20:08:00Z",
+            "priority": 11
+          }
+        ]
+      }
+    ],
+    "open_count": 3,
+    "hypotheses_hidden": 0,
+    "false_positives": [
+      { "id": "F-0004", "rule_id": "WEB-XSS-001", "title": "Reflected XSS (marked false positive)",
+        "severity": "medium", "confidence": "low", "classification": "false_positive",
+        "tool_classification": "potential_vulnerability", "analyst_classification": "false_positive",
+        "analyst_notes": "Reflection is HTML-encoded; not exploitable.", "status": "open",
+        "service": "tcp/80", "location": "http://10.10.11.42/search", "where": "tcp/80",
+        "description": "Search parameter reflected in the response.", "impact": "", "recommendation": "",
+        "next_steps": [], "evidence": [ { "run_id": "R-20261211-2", "file_count": 1 } ], "details": {},
+        "first_seen_at": "2026-12-11T20:09:00Z", "last_seen_at": "2026-12-11T20:09:00Z", "priority": 20 }
+    ],
+    "not_reproduced": [
+      { "id": "F-0005", "rule_id": "FTP-ANON-001", "title": "Anonymous FTP login",
+        "severity": "medium", "confidence": "high", "classification": "confirmed_observation",
+        "tool_classification": "confirmed_observation", "analyst_classification": null, "analyst_notes": null,
+        "status": "not_reproduced", "service": "tcp/21", "location": "10.10.11.42", "where": "tcp/21",
+        "description": "Anonymous FTP was accepted in an earlier run.", "impact": "", "recommendation": "",
+        "next_steps": [], "evidence": [], "details": {},
+        "first_seen_at": "2026-12-10T22:00:00Z", "last_seen_at": "2026-12-10T22:00:00Z", "priority": 40 }
+    ],
+    "last_assessment": { "run_id": "R-20261211-2", "at": "2026-12-11T20:10:00Z" }
+  },
+  "scales": {
+    "severity": "info < low < medium < high < critical: impact if the issue is real and exploitable",
+    "confidence": "low < medium < high: how strongly the evidence supports the finding",
+    "classifications": [
+      { "classification": "confirmed_observation", "meaning": "Directly observed facts.", "count": 1 },
+      { "classification": "potential_vulnerability", "meaning": "Configurations known to enable attacks.", "count": 1 },
+      { "classification": "requires_manual_validation", "meaning": "Plausible; a person must validate.", "count": 0 },
+      { "classification": "unverified_hypothesis", "meaning": "Inferred; not verified.", "count": 1 }
+    ],
+    "matrix": [
+      { "severity": "critical", "low": 0, "medium": 0, "high": 0, "total": 0 },
+      { "severity": "high",     "low": 0, "medium": 0, "high": 1, "total": 1 },
+      { "severity": "medium",   "low": 0, "medium": 0, "high": 1, "total": 1 },
+      { "severity": "low",      "low": 0, "medium": 0, "high": 0, "total": 0 },
+      { "severity": "info",     "low": 1, "medium": 0, "high": 0, "total": 1 }
+    ],
+    "priority": "Findings are ordered by priority = severity, then confidence, then classification."
+  },
+  "attack_surface": {
+    "areas": [
+      { "category": "web", "services": [ { "service": "tcp/80", "banner": "Apache/2.4.52 (Ubuntu)" } ],
+        "enumerated_by": [ { "module": "web.gobuster", "completed": true } ],
+        "findings": ["F-0001"], "highest_severity": "high", "confirmed": 1, "hypotheses": 0 }
+    ],
+    "note": "Exposure per service category: what is reachable, which modules looked at it, and the findings there."
+  },
+  "investigation": {
+    "steps": [
+      { "priority": 71, "finding": "F-0001", "severity": "high", "classification": "confirmed_observation",
+        "step": "Dump the repository with git-dumper and review history for credentials.",
+        "why": "Exposed .git repository" }
+    ],
+    "note": "Manual follow-up only, within the authorised scope and rules of engagement."
+  },
+  "coverage": {
+    "summary": { "reported": 1, "no_issue_found": 1, "not_run": 1 },
+    "open": 0,
+    "families": [
+      { "family": "web", "items": [
+          { "module": "web.content", "unit": "gobuster", "outcome": "reported", "verdict": null,
+            "verdict_stale": false, "effective": "reported", "duration": "41s" },
+          { "module": "web.content", "unit": "nikto", "outcome": "no_issue_found", "verdict": null,
+            "verdict_stale": false, "effective": "no_issue_found", "duration": "1m12s" }
+      ] },
+      { "family": "smb", "items": [
+          { "module": "smb.enum", "unit": "", "outcome": "not_run", "verdict": null,
+            "verdict_stale": false, "effective": "not_run", "duration": "-" }
+      ] }
+    ],
+    "note": "One row per module unit: the latest attempt across runs. open counts failed/incomplete/needs_follow_up/stale, not not_run."
+  },
+  "summary": {
+    "lines": [
+      "10.10.11.42 exposes 3 open TCP port(s) and 1 uncertain UDP port.",
+      "3 open finding(s): 1 high, 1 medium, 1 info. Of these, 1 are confirmed observations."
+    ],
+    "counts": {
+      "open_tcp": 3, "open_udp": 0, "uncertain_udp": 1,
+      "services": 2, "web_endpoints": 1, "web_resources": 2, "findings": 3,
+      "by_severity": { "critical": 0, "high": 1, "medium": 1, "low": 0, "info": 1 },
+      "by_classification": { "confirmed_observation": 1, "potential_vulnerability": 1,
+                             "requires_manual_validation": 0, "unverified_hypothesis": 1 }
+    },
+    "top_findings": [
+      { "id": "F-0001", "title": "Exposed .git repository", "severity": "high", "confidence": "high",
+        "classification": "confirmed_observation", "where": "tcp/80" }
+    ],
+    "stale_warning": null,
+    "changes": { "lines": [], "compared": [], "no_changes": true }
+  },
+  "limitations": {
+    "entries": [
+      "UDP ports were scanned with the top-ports profile only; a full UDP scan was not run.",
+      "1 port(s) are open|filtered: no response was received, so they may be filtered."
+    ],
+    "incomplete_units": [
+      { "module": "smb.enum", "unit": "shares", "state": "not_run", "run_id": null,
+        "reason": "no credentials and no anonymous access", "older_result_used": null }
+    ],
+    "module_limitations": [
+      { "module": "web.content", "unit": "gobuster", "text": "Ran the medium wordlist; the large list was not run." }
+    ]
+  }
+}

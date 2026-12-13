@@ -1,0 +1,246 @@
+"""Data-access layer for the dashboard API.
+
+Every method returns plain JSON-serialisable dicts shaped exactly as ``API-CONTRACT.md`` specifies.
+Redaction is inherited for free: the per-target report comes from ``ReportBuilder.build`` which runs
+the whole model through the redactor. Overview/detail aggregates carry only counts, slugs and
+timestamps — never tool output — so they are safe without a report build.
+"""
+
+from __future__ import annotations
+
+import threading
+from typing import Any
+
+from aiszx.app import AppContext
+from aiszx.core.errors import AiszxError
+from aiszx.reporting.builder import ReportBuilder
+from aiszx.reporting.settings import load_report_settings
+
+SEVERITIES = ("info", "low", "medium", "high", "critical")
+_ZERO_SEV = {s: 0 for s in SEVERITIES}
+
+
+class NotFound(AiszxError):
+    """Requested engagement or target does not exist."""
+
+
+def _zero_sev() -> dict[str, int]:
+    return dict(_ZERO_SEV)
+
+
+class DashboardService:
+    """Read-only views over the engine. One instance per server; DB access is serialised."""
+
+    def __init__(self, app: AppContext) -> None:
+        self.app = app
+        self._lock = threading.Lock()  # sqlite connection has thread affinity; serialise all access
+
+    # -- helpers ------------------------------------------------------------
+    def _engagement(self, slug: str):
+        eng = self.app.engagements().find(slug)
+        if eng is None:
+            raise NotFound(f"engagement {slug!r} not found")
+        return eng
+
+    def _target(self, eng, raw: str):
+        tm = self.app.targets()
+        t = tm.find(eng, raw)
+        if t is None:
+            raise NotFound(f"target {raw!r} not found in engagement {eng.slug!r}")
+        return t
+
+    def _scope_state(self, tm, target) -> str:
+        """Tri-state the contract requires: in_scope / out_of_scope / undecided."""
+        try:
+            decision = tm.decide(target)
+        except Exception:
+            return "undecided"
+        if decision is None:
+            return "undecided"
+        if not target.current_addresses and target.kind == "hostname":
+            # an unresolved hostname has no address to decide on
+            return "undecided"
+        return "in_scope" if decision.in_scope else "out_of_scope"
+
+    def _open_severity_counts(self) -> dict[str, dict[str, int]]:
+        """target_id -> {severity: count} for open, non-false-positive findings."""
+        rows = self.app.db.query(
+            "SELECT target_id, severity, COUNT(*) AS n FROM findings"
+            " WHERE status = 'open'"
+            "   AND COALESCE(NULLIF(analyst_classification, ''), classification) != 'false_positive'"
+            " GROUP BY target_id, severity")
+        out: dict[str, dict[str, int]] = {}
+        for r in rows:
+            out.setdefault(r["target_id"], _zero_sev())[r["severity"]] = r["n"]
+        return out
+
+    def _last_activity(self) -> dict[str, str]:
+        rows = self.app.db.query(
+            "SELECT target_id, MAX(ended_at) AS m FROM executions WHERE ended_at IS NOT NULL GROUP BY target_id")
+        return {r["target_id"]: r["m"] for r in rows if r["m"]}
+
+    def _runs_for_target(self, target_id: str, limit: int | None = None) -> list[dict[str, Any]]:
+        sql = ("SELECT run_id, command, profile, status, started_at, ended_at FROM executions"
+               " WHERE target_id = ? ORDER BY started_at DESC, run_id DESC")
+        params: list[Any] = [target_id]
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(limit)
+        out = []
+        for r in self.app.db.query(sql, params):
+            out.append({"run_id": r["run_id"], "command": r["command"], "profile": r["profile"],
+                        "status": (r["status"] or "").lower(),
+                        "started_at": r["started_at"], "ended_at": r["ended_at"]})
+        return out
+
+    def _build_model(self, slug: str, target_raw: str) -> dict[str, Any]:
+        settings = load_report_settings(user_config_dir=self.app.config.user_config_dir,
+                                         engagement_dir=self.app.layout.engagement_dir(slug))
+        return ReportBuilder(self.app, settings).build(slug, target_raw)
+
+    @staticmethod
+    def _hide_raw_paths(model: dict[str, Any]) -> dict[str, Any]:
+        """A raw file name may itself be a secret, so no paths reach the browser before reveal.
+        Finding evidence keeps only a count; the evidence index drops its path."""
+        findings = model.get("findings", {})
+        finding_lists = [g.get("entries", []) for g in findings.get("groups", [])]
+        finding_lists += [findings.get("false_positives", []), findings.get("not_reproduced", [])]
+        for entries in finding_lists:
+            for f in entries:
+                for ref in f.get("evidence", []) or []:
+                    files = ref.pop("files", None)
+                    if files is not None:
+                        ref["file_count"] = len(files)
+        for e in model.get("evidence", {}).get("entries", []):
+            e.pop("path", None)
+        for fam in model.get("enumeration", {}).get("families", []):
+            for unit in fam.get("units", []):
+                files = unit.pop("evidence", None)
+                if files is not None:
+                    unit["evidence_count"] = len(files)
+        return model
+
+    # -- endpoints ----------------------------------------------------------
+    def overview(self) -> dict[str, Any]:
+        with self._lock:
+            engs = self.app.engagements().list()
+            tm = self.app.targets()
+            sev_by_target = self._open_severity_counts()
+            activity = self._last_activity()
+            out = []
+            for eng in engs:
+                targets = tm.list(eng)
+                agg = _zero_sev()
+                last = None
+                checked = 0
+                for t in targets:
+                    for s, n in sev_by_target.get(t.id, {}).items():
+                        agg[s] += n
+                    when = activity.get(t.id)
+                    if when:
+                        checked += 1
+                        if last is None or when > last:
+                            last = when
+                out.append({"slug": eng.slug, "name": eng.name, "targets": len(targets),
+                            "checked_targets": checked,
+                            "open_findings_by_severity": agg, "last_activity": last})
+            return {"engagements": out}
+
+    def engagement_detail(self, slug: str) -> dict[str, Any]:
+        with self._lock:
+            eng = self._engagement(slug)
+            tm = self.app.targets()
+            targets = tm.list(eng)
+            sev_by_target = self._open_severity_counts()
+            cov_open = cov_total = 0
+            tlist = []
+            all_runs: list[dict[str, Any]] = []
+            for t in targets:
+                runs = self._runs_for_target(t.id, limit=1)
+                last_run = None
+                if runs:
+                    r = runs[0]
+                    last_run = {"run_id": r["run_id"], "command": r["command"],
+                                "status": r["status"], "ended_at": r["ended_at"]}
+                # coverage is only meaningful for an in-scope target that has been run against
+                state = self._scope_state(tm, t)
+                checked = last_run is not None
+                if state == "in_scope" and checked:
+                    try:
+                        cov = self._build_model(eng.slug, t.canonical).get("coverage", {})
+                        # coverage.open = module-unit checks still open/stale (engine's own count);
+                        # total = one row per module unit (the latest attempt across runs).
+                        cov_open += int(cov.get("open", 0))
+                        cov_total += sum(len(fam.get("items", [])) for fam in cov.get("families", []))
+                    except AiszxError:
+                        pass
+                tlist.append({
+                    "canonical": t.canonical, "kind": t.kind, "status": t.status, "scope": state,
+                    "checked": checked,
+                    "open_findings_by_severity": sev_by_target.get(t.id, _zero_sev()),
+                    "last_run": last_run})
+                all_runs.extend(self._runs_for_target(t.id))
+            all_runs.sort(key=lambda r: (r["started_at"] or "", r["run_id"]), reverse=True)
+            return {"slug": eng.slug, "name": eng.name, "targets": tlist,
+                    "coverage_summary": {"open": cov_open, "total": cov_total},
+                    "recent_runs": all_runs[:10]}
+
+    def target_report(self, slug: str, target_raw: str) -> dict[str, Any]:
+        with self._lock:
+            eng = self._engagement(slug)
+            target = self._target(eng, target_raw)
+            tm = self.app.targets()
+            model = self._hide_raw_paths(self._build_model(eng.slug, target.canonical))
+            # Enrich with the scope tri-state the dashboard renders (critic blocker 3).
+            state = self._scope_state(tm, target)
+            model.setdefault("scope", {})["state"] = state
+            ports = model.get("ports", {}).get("entries", [])
+            for p in ports:
+                # Ports live under an in-scope target; within it they inherit its scope. "checked"
+                # means a service was actually identified on the port (otherwise in-scope-not-checked).
+                p.setdefault("scope", state if state != "out_of_scope" else "out_of_scope")
+                p.setdefault("checked", p.get("service") is not None)
+            return model
+
+    def target_findings(self, slug: str, target_raw: str, filters: dict[str, list[str]]) -> dict[str, Any]:
+        with self._lock:
+            eng = self._engagement(slug)
+            target = self._target(eng, target_raw)
+            model = self._hide_raw_paths(self._build_model(eng.slug, target.canonical))
+            findings = model.get("findings", {})
+            flat = [f for g in findings.get("groups", []) for f in g.get("entries", [])]
+
+            def keep(f: dict[str, Any]) -> bool:
+                for key in ("severity", "confidence", "classification"):
+                    wanted = filters.get(key)
+                    if wanted and f.get(key) not in wanted:
+                        return False
+                return True
+
+            chosen = [f for f in flat if keep(f)]
+            return {"findings": chosen,
+                    "matrix": model.get("scales", {}).get("matrix", {}),
+                    "open_count": len(chosen)}
+
+    def target_evidence(self, slug: str, target_raw: str) -> dict[str, Any]:
+        with self._lock:
+            eng = self._engagement(slug)
+            target = self._target(eng, target_raw)
+            model = self._build_model(eng.slug, target.canonical)
+            entries = model.get("evidence", {}).get("entries", [])
+            # Report-derived kinds are safe to list with their author-written description; raw kinds
+            # (and any sensitive item) are collapsed to kind + count — a filename may itself hold a
+            # secret, so no names/paths until the audited reveal (phase 1b).
+            report_kinds = {"parsed", "report", "supporting"}
+            from_report = []
+            raw_counts: dict[str, int] = {}
+            for e in entries:
+                kind = e.get("kind")
+                if kind in report_kinds and not e.get("protected"):
+                    from_report.append({"id": e.get("id"), "kind": kind, "sha256": e.get("sha256"),
+                                        "size": e.get("size"), "description": e.get("description")})
+                else:
+                    raw_counts[kind] = raw_counts.get(kind, 0) + 1
+            raw_files = [{"id": f"kind_{k}", "kind": k, "count": n, "revealable": True}
+                         for k, n in sorted(raw_counts.items())]
+            return {"from_report": from_report, "raw_files": raw_files}
