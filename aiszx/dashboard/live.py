@@ -14,6 +14,7 @@ re-checks that the whole group shares one type, one risk AND one payload before 
 from __future__ import annotations
 
 import json
+import shlex
 import threading
 from typing import Any
 from urllib.parse import urlparse
@@ -206,6 +207,68 @@ class LiveService:
                       "context": self._r(json.loads(r["context_json"] or "{}"))} for r in rows]
             cursor = items[-1]["id"] if items else int(after)
             return {"events": items, "cursor": cursor}
+
+    def console(self, task_id: str, after: int = 0, limit: int = 200) -> dict[str, Any]:
+        """The live run as terminal lines — the same verbose narration the CLI prints, plus the exact
+        (already-redacted) command of each attempt, so the browser console shows what is being run.
+
+        Pure read + format over ``offensive_events``; no engine change. Cursor-polled like ``events``:
+        a line's ``id`` is its source event's id (an attempt yields two lines sharing that id), and the
+        returned ``cursor`` is the last event id, so ``after=cursor`` never re-sends a seen line.
+        """
+        with self._lock:
+            store = self._store
+            self._task_or_404(store, task_id)
+            limit = max(1, min(int(limit), 500))
+            rows = self.app.db.query(
+                "SELECT id, ts, level, event, message, context_json FROM offensive_events"
+                " WHERE task_id = ? AND id > ? ORDER BY id LIMIT ?", (task_id, int(after), limit))
+            lines: list[dict[str, Any]] = []
+            last_id = int(after)
+            for r in rows:
+                last_id = r["id"]
+                lines.extend(self._console_lines(r))
+            return {"lines": lines, "cursor": last_id}
+
+    def _console_lines(self, row: Any) -> list[dict[str, Any]]:
+        """Map one event row to zero or more redacted terminal lines. Narration (``progress``),
+        approvals and lifecycle become one line each; an attempt becomes a ``$`` command line and a
+        ``->`` result line. Precondition/intent-state events are dropped as console noise (they are
+        already narrated by ``progress`` and shown structurally in the graph/approvals views)."""
+        eid, ts, event = row["id"], row["ts"], row["event"]
+        ctx = json.loads(row["context_json"] or "{}")
+        msg = self._redactor.text(row["message"] or "")
+
+        def line(stream: str, text: str) -> dict[str, Any]:
+            return {"id": eid, "ts": ts, "stream": stream, "text": text}
+
+        if event == "progress":
+            return [line("log", msg)]
+        if event == "task.created":
+            return [line("system", f"· {msg}" if msg else "· task created")]
+        if event == "task.stop_requested":
+            return [line("system", f"■ stop requested{(': ' + msg) if msg else ''}")]
+        if event in ("approval.approved", "approval.denied"):
+            decision = "approved" if event.endswith("approved") else "denied"
+            who = str(ctx.get("decided_by") or "operator")
+            return [line("log", f"[{decision}] {msg} (by {who})")]
+        if event == "intent.attempt":
+            out: list[dict[str, Any]] = []
+            command = ctx.get("command")
+            if isinstance(command, list) and command:
+                shown = self._redactor.text(shlex.join(str(c) for c in command))
+                out.append(line("cmd", f"$ {shown}"))
+            status = str(ctx.get("status") or "")
+            exit_code, dur = ctx.get("exit_code"), ctx.get("duration_s")
+            bits = [b for b in (
+                status or None,
+                None if exit_code is None else f"exit {exit_code}",
+                None if dur is None else f"{float(dur):.1f}s",
+            ) if b]
+            detail = ("  " + "  ".join(bits)) if bits else ""
+            out.append(line("result", f"->{detail}" + (f"  {msg}" if msg and msg != status else "")))
+            return out
+        return []  # preconditions, intent.<state>, and anything else: not shown in the console
 
     def graph(self, task_id: str) -> dict[str, Any]:
         with self._lock:

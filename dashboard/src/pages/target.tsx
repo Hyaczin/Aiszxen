@@ -6,6 +6,7 @@ import { list, plural, text, unchecked } from "../format";
 import { Link, paths } from "../router";
 import type { Report, ScopeRule } from "../types";
 import { Runs, When } from "./engagement";
+import { ReportFiles } from "./report-files";
 
 const columns = (...labels: string[]): Column[] => labels.map((label) => ({ label }));
 const unitName = (u: { module?: string; unit?: string | null }) => [u.module, u.unit].filter(Boolean).join(" / ");
@@ -65,7 +66,7 @@ function Summary({ summary }: { summary: NonNullable<Report["summary"]> }) {
 const CONTENTS = [
   ["scope", "Scope"], ["summary", "Summary"], ["about", "About"], ["hosts", "Hosts"], ["ports", "Ports"],
   ["services", "Services"], ["web", "Web"], ["enumeration", "Enumeration"], ["surface", "Attack surface"],
-  ["coverage", "Checks"], ["follow-up", "Follow-up"], ["runs", "Runs"], ["limitations", "Limitations"],
+  ["coverage", "Checks"], ["follow-up", "Follow-up"], ["runs", "Runs"], ["limitations", "Limitations"], ["files", "Report files"],
 ] as const;
 
 export function Target({ report, slug, target }: { report: Report; slug: string; target: string }) {
@@ -260,6 +261,7 @@ export function Target({ report, slug, target }: { report: Report; slug: string;
 
       <Section id="runs" title="Runs" supplied={!!about?.runs} empty={!runs.length && "No runs yet."}>
         <Runs runs={runs} caption="Runs against this target" />
+        <p><Link href={paths.runs(slug, target)}>All runs, with their checks</Link></p>
       </Section>
 
       <Section id="limitations" title="Limitations" supplied={!!report.limitations}
@@ -282,6 +284,8 @@ export function Target({ report, slug, target }: { report: Report; slug: string;
           </>
         )}
       </Section>
+
+      <Section id="files" title="Report files"><ReportFiles slug={slug} target={target} /></Section>
     </>
   );
 }

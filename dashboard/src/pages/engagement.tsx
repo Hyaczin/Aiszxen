@@ -3,6 +3,10 @@ import { Count, Literal, OtherSeverities, RunStatus, ScopeState, Severity } from
 import { AsOf, Loaded, PageHead, Section } from "../components/page";
 import { Table } from "../components/table";
 import { list, plural, sum, time, unchecked } from "../format";
+import { EditEngagement } from "../manage/engagement";
+import { Status, useSend } from "../manage/parts";
+import { ScopeEditor } from "../manage/scope";
+import { AddTarget, TargetActions } from "../manage/targets";
 import { Link, paths } from "../router";
 import { SEVERITIES, type EngagementDetail, type Run, type TargetRow } from "../types";
 import { severityCells, severityColumns } from "./overview";
@@ -70,7 +74,8 @@ function Totals({ targets }: { targets: TargetRow[] }) {
   );
 }
 
-function Detail({ data, slug }: { data: EngagementDetail; slug: string }) {
+function Detail({ data, slug, onChanged }: { data: EngagementDetail; slug: string; onChanged: () => void }) {
+  const sender = useSend();
   const targets = list(data.targets);
   const runs = list(data.recent_runs);
   const coverage = data.coverage_summary;
@@ -79,6 +84,7 @@ function Detail({ data, slug }: { data: EngagementDetail; slug: string }) {
       {runs.length === 0 && targets.every((t) => !t.last_run && !t.checked) && data.recent_runs && (
         <p className="lead">No runs yet. Nothing has been checked.</p>
       )}
+      <EditEngagement slug={slug} data={data} onChanged={onChanged} />
       <div className="grid gap-x-8 sm:grid-cols-3">
         <Section id="totals" title="Open results" supplied={!!data.targets} empty={!targets.length && "No targets, so no results."}><Totals targets={targets} /></Section>
         <Section id="scope" title={`Targets ${targets.length}`} supplied={!!data.targets} empty={!targets.length && "No targets in this engagement."}><ScopeTally targets={targets} /></Section>
@@ -87,10 +93,11 @@ function Detail({ data, slug }: { data: EngagementDetail; slug: string }) {
           <p className="note">Open means failed, incomplete, needing follow-up or out of date. Checks that were not run are not counted as open.</p>
         </Section>
       </div>
-      <Section id="targets" title="Targets" supplied={!!data.targets} empty={!targets.length && "No targets in this engagement."}>
-        <Table
+      <Section id="targets" title="Targets" supplied={!!data.targets}>
+        <Status sender={sender} />
+        {!targets.length ? <p className="empty">No targets in this engagement.</p> : <Table
           caption="Targets with scope and open results by severity"
-          columns={[{ label: "Target" }, { label: "Scope" }, ...severityColumns, { label: "Last run" }]}
+          columns={[{ label: "Target" }, { label: "Scope" }, ...severityColumns, { label: "Last run" }, { label: "Actions" }]}
           rows={targets.map((t) => ({
             key: t.canonical,
             cells: [
@@ -103,10 +110,13 @@ function Detail({ data, slug }: { data: EngagementDetail; slug: string }) {
               ...severityCells(t.open_findings_by_severity, t.checked, unchecked(t.scope)),
               t.last_run ? <><RunStatus value={t.last_run.status} /><span className="sub">{t.last_run.ended_at ? <When at={t.last_run.ended_at} /> : "No end time"}</span></>
                 : t.last_run === null ? "No runs yet" : "Not supplied",
+              t.status === "archived" ? "Archived" : <TargetActions slug={slug} target={t.canonical} sender={sender} onChanged={onChanged} />,
             ],
           }))}
-        />
+        />}
+        <AddTarget slug={slug} onChanged={onChanged} />
       </Section>
+      <Section id="rules" title="Scope rules"><ScopeEditor slug={slug} scope={data.scope} onChanged={onChanged} /></Section>
       <Section id="runs" title="Recent runs" supplied={!!data.recent_runs} empty={!runs.length && "No runs yet."}>
         <Runs runs={runs} caption="Recent runs of this engagement" />
       </Section>
@@ -120,7 +130,7 @@ export function Engagement({ slug }: { slug: string }) {
     <>
       <PageHead title={resource.data?.name || slug} trail={[{ href: paths.overview(), label: "Engagements" }]}><AsOf resource={resource} /></PageHead>
       <Loaded resource={resource} what="the engagement" notFound="This engagement is not in the connected data.">
-        {(data) => <Detail data={data} slug={slug} />}
+        {(data) => <Detail data={data} slug={slug} onChanged={resource.reload} />}
       </Loaded>
     </>
   );

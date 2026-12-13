@@ -19,8 +19,6 @@ def register(sub: argparse._SubParsersAction, common: argparse.ArgumentParser) -
     d.add_argument("--host", default="127.0.0.1", help="bind address (default: 127.0.0.1)")
     d.add_argument("--port", type=int, default=8787, help="bind port (default: 8787)")
     d.add_argument("--static", metavar="DIR", help="directory of a built frontend to serve at / (optional)")
-    d.add_argument("--dev-cors", action="store_true",
-                   help="allow cross-origin GETs (for a separate frontend dev server); localhost dev only")
     d.set_defaults(handler=cmd_dashboard)
 
 
@@ -36,7 +34,7 @@ def cmd_dashboard(ctx: AppContext, args: argparse.Namespace) -> int:
             print(f"error: --static directory not found: {static_dir}")
             return 2
 
-    httpd = serve(ctx, host=args.host, port=args.port, static_dir=static_dir, dev_cors=args.dev_cors)
+    httpd = serve(ctx, host=args.host, port=args.port, static_dir=static_dir)
     where = static_dir if static_dir else "(API only; pass --static to serve a frontend)"
     print(f"Aiszxen dashboard on http://{args.host}:{args.port}  ·  serving {where}")
     print("API root: /api/engagements   ·   Ctrl-C to stop")

@@ -4,8 +4,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Plugin } from "vite";
 import { liveBackend } from "./sample-live.ts";
+import { manageBackend } from "./sample-manage.ts";
 
-const sample = (name: string) =>
+export const sample = (name: string) =>
   JSON.parse(readFileSync(join(import.meta.dirname, "../contract/sample", name), "utf8"));
 
 type Reply = { status: number; body: unknown };
@@ -40,6 +41,7 @@ export function sampleApi(): Plugin {
     apply: "serve",
     configureServer(server) {
       const live = liveBackend();
+      const manage = manageBackend();
       server.middlewares.use((req, res, next) => {
         const path = (req.url ?? "").split("?")[0]!;
         if (path !== "/api" && !path.startsWith("/api/")) return next();
@@ -48,13 +50,14 @@ export function sampleApi(): Plugin {
           res.setHeader("Content-Type", "application/json; charset=utf-8");
           res.end(JSON.stringify(body));
         };
-        if (path.startsWith("/api/tasks") || path === "/api/policy") {
-          let sent = "";
-          req.on("data", (chunk) => (sent += chunk));
-          req.on("end", () => reply(live.answer(req.method ?? "GET", req.url!, sent ? JSON.parse(sent) : {})));
-          return;
-        }
-        reply(req.method === "GET" ? answer(path) : { status: 405, body: { error: "read_only" } });
+        const method = req.method ?? "GET";
+        const jobs = path.startsWith("/api/tasks") || path === "/api/policy";
+        let sent = "";
+        req.on("data", (chunk) => (sent += chunk));
+        req.on("end", () => {
+          const body = sent ? JSON.parse(sent) : {};
+          reply(jobs ? live.answer(method, req.url!, body) : manage.answer(method, path, body));
+        });
       });
     },
   };

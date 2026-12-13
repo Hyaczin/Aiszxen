@@ -23,6 +23,8 @@ function NavLinks({ route, onFollow }: { route: Route; onFollow?: () => void }) 
             {item(paths.target(route.slug, route.target), "Target", "target")}
             {item(paths.results(route.slug, route.target), "Results", "results")}
             {item(paths.evidence(route.slug, route.target), "Evidence", "evidence")}
+            {item(paths.runs(route.slug, route.target), "Runs", "runs")}
+            {item(paths.compare(route.slug, route.target), "Compare", "compare")}
           </ul>
         </>
       )}
@@ -89,7 +91,7 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
       <header className="header">
         <button type="button" className="md:hidden" popoverTarget="menu">Menu</button>
         <Link href={paths.overview()} className="brand">Aiszxen</Link>
-        <span className="read-only">{route.page !== "jobs" && route.page !== "job" && "Read only"}</span>
+        <span className="read-only">{"target" in route && route.page !== "results" && "Read only"}</span>
         <ThemeButton />
         <Help />
       </header>

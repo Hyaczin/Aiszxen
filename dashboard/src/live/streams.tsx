@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Literal, Text } from "../components/marks";
 import { plural, text } from "../format";
 import type { TaskEvent } from "./types";
@@ -9,7 +9,7 @@ export interface Action {
   target?: string;
   approvedBy?: string;
 }
-const clock = (ts: string | undefined) => (ts && !Number.isNaN(Date.parse(ts)) ? new Date(ts).toISOString().slice(11, 19) : text(ts));
+export const clock = (ts: string | undefined) => (ts && !Number.isNaN(Date.parse(ts)) ? new Date(ts).toISOString().slice(11, 19) : text(ts));
 
 const WORDS: Record<string, string> = {
   "intent.approved": "Approved. Not started", "intent.running": "Running", "intent.completed": "Finished", "intent.failed": "Failed", "intent.cancelled": "Not run. Cancelled",
@@ -63,7 +63,7 @@ export function Activity({ events, actions, ended, ref }: { events: TaskEvent[];
   );
 }
 
-const Line = memo(function Line({ e }: { e: TaskEvent }) {
+export const LogLine = memo(function LogLine({ e }: { e: TaskEvent }) {
   const context = e.context && typeof e.context === "object" && Object.keys(e.context).length ? e.context : undefined;
   return (
     <li>
@@ -76,40 +76,69 @@ const Line = memo(function Line({ e }: { e: TaskEvent }) {
 });
 
 const SHOWN = 500;
-/** Follows its end until someone scrolls, focuses or searches. Then nothing in it moves until they ask for the latest. */
-export function Log({ events, dropped }: { events: TaskEvent[]; dropped: boolean }) {
+interface Following<T> {
+  /** Also the name of the view in the switch, in small letters. */
+  name: string;
+  label: string;
+  items: T[];
+  dropped: boolean;
+  empty: string;
+  line: (item: T) => ReactNode;
+  tabs: { view: string; views: string[]; onView: (view: string) => void };
+  head?: ReactNode;
+  /**
+   * The words of an item to search in. With it there is a search field, and focus pauses too. Without it
+   * only scrolling up pauses, and scrolling back to the end follows again.
+   */
+  words?: (item: T) => string;
+}
+/** Follows its end until someone looks at an earlier part. Then nothing in it moves until they ask for the latest. */
+export function Follow<T extends { id: number }>({ name, label, items, dropped, empty, line, tabs, head, words }: Following<T>) {
   const [find, setFind] = useState("");
   const [shown, setShown] = useState(SHOWN);
-  const [paused, setPaused] = useState<TaskEvent[]>();
+  const [paused, setPaused] = useState<T[]>();
+  const [was, setWas] = useState(name);
+  const latest = () => {
+    setFind("");
+    setShown(SHOWN);
+    setPaused(undefined);
+  };
+  // The other view starts afresh, but the switch stays in the page, so it keeps the focus.
+  if (was !== name) {
+    setWas(name);
+    latest();
+  }
   const box = useRef<HTMLDivElement>(null);
-  const source = paused ?? events;
+  const source = paused ?? items;
   const needle = find.trim().toLowerCase();
-  const lines = needle ? source.filter((e) => `${e.event} ${e.message ?? ""} ${e.level}`.toLowerCase().includes(needle)) : source;
+  const lines = needle && words ? source.filter((e) => words(e).toLowerCase().includes(needle)) : source;
   const last = paused?.at(-1)?.id ?? -Infinity;
-  const missed = paused ? events.filter((e) => e.id > last).length : 0;
+  const missed = paused ? items.filter((e) => e.id > last).length : 0;
 
   useLayoutEffect(() => {
     if (!paused && box.current) box.current.scrollTop = box.current.scrollHeight;
-  }, [events, paused]);
-  const pause = () => setPaused((p) => p ?? events);
+  }, [items, paused, name]);
+  const pause = () => setPaused((p) => p ?? items);
   const onScroll = () => {
     const el = box.current!;
     if (el.scrollHeight - el.scrollTop - el.clientHeight > 24) pause();
+    else if (paused && !words) latest();
   };
   return (
-    <section className="pane log" aria-labelledby="log-title">
+    <section className={`pane ${name}`} aria-label={tabs.view}>
       <div className="pane-head">
-        <h2 id="log-title">Log</h2>
-        <label>Find <input type="search" value={find} onChange={(e) => { pause(); setFind(e.target.value); }} /></label>
+        <div className="switch">
+          {tabs.views.map((v) => <button key={v} type="button" aria-pressed={tabs.view === v} onClick={() => tabs.onView(v)}>{v}</button>)}
+        </div>
+        {words && <label>Find <input type="search" value={find} onChange={(e) => { pause(); setFind(e.target.value); }} /></label>}
+        {head}
       </div>
-      <div className="pane-body" ref={box} onScroll={onScroll} onFocus={pause} tabIndex={0} role="region" aria-label="Log lines">
+      <div className="pane-body" ref={box} onScroll={onScroll} onFocus={words && pause} tabIndex={0} role="region" aria-label={label}>
         {dropped && <p className="note">Older lines are no longer kept on this page.</p>}
-        {lines.length > shown && <button type="button" className="plain" onClick={() => setShown((n) => n + SHOWN)}>Show {Math.min(SHOWN, lines.length - shown)} earlier lines</button>}
-        {!lines.length ? <p className="empty">{needle ? "No line matches." : "No lines yet."}</p> : <ol>{lines.slice(-shown).map((e) => <Line key={e.id} e={e} />)}</ol>}
+        {lines.length > shown && <button type="button" className="plain" onClick={() => { pause(); setShown((n) => n + SHOWN); }}>Show {Math.min(SHOWN, lines.length - shown)} earlier lines</button>}
+        {!lines.length ? <p className="empty">{needle ? "No line matches." : empty}</p> : <ol>{lines.slice(-shown).map(line)}</ol>}
       </div>
-      {paused && (
-        <p className="paused">Paused. {plural(missed, "new line")}. <button type="button" className="plain" onClick={() => { setFind(""); setShown(SHOWN); setPaused(undefined); }}>Go to latest</button></p>
-      )}
+      {paused && <p className="paused">Paused. {plural(missed, "new line")}. <button type="button" className="plain" onClick={latest}>Go to latest</button></p>}
     </section>
   );
 }

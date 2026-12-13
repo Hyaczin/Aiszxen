@@ -116,6 +116,15 @@ export function liveBackend({ target = "10.10.11.42", other = "10.10.11.58", slu
         const events = t.events.filter((e: Json) => e.id > after).slice(0, Number(searchParams.get("limit") ?? 500));
         return ok({ events, cursor: events.at(-1)?.id ?? after });
       }
+      if (leaf === "console") {
+        const after = Number(searchParams.get("after") ?? 0);
+        const events = t.events.filter((e: Json) => e.id > after).slice(0, Number(searchParams.get("limit") ?? 500));
+        const out = (e: Json, stream: string, text: string) => ({ id: e.id, ts: e.ts, stream, text });
+        const lines = events.flatMap((e: Json) => e.event.startsWith("task.") ? [out(e, "system", e.message)]
+          : e.event === "intent.completed" ? [out(e, "cmd", `$ invented-tool --target ${t.target} --password [REDACTED]`), out(e, "result", "-> ok exit 0 1.2s")]
+          : e.event === "intent.attempt" || e.event.startsWith("approval.") ? [out(e, "log", e.message)] : []);
+        return ok({ lines, cursor: events.at(-1)?.id ?? after });
+      }
       if (leaf === "graph") return ok({ nodes: [...t.nodes], edges: [...t.edges] });
       if (leaf === "approvals") return ok({ groups: groups(t), pending_total: t.pending.length, job_scope: t.scope });
       if (leaf === "decisions") return ok({ decisions: [...t.decisions] });

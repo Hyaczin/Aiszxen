@@ -1,4 +1,4 @@
-"""Dependency-free HTTP server for the read-only dashboard API.
+"""Dependency-free HTTP server for the dashboard API (read views, live runs, and management writes).
 
 Stdlib ``http.server`` only — no FastAPI/uvicorn — to keep the project's runtime dependencies to
 PyYAML + Jinja2. Requests are handled one at a time (the sqlite connection has thread affinity and
@@ -10,9 +10,14 @@ Routes (see ``dashboard/contract/API-CONTRACT.md``):
     GET /api/engagements/{slug}/targets/{target}/report
     GET /api/engagements/{slug}/targets/{target}/findings[?severity=&confidence=&classification=]
     GET /api/engagements/{slug}/targets/{target}/evidence
+    GET /api/engagements/{slug}/targets/{target}/history            past runs (list)
+    GET /api/engagements/{slug}/targets/{target}/history/{run_id}   one run in detail (redacted)
+    GET /api/engagements/{slug}/targets/{target}/compare[?from=&to=] run-to-run diff (redacted)
+    GET /api/engagements/{slug}/targets/{target}/report/location      where report files live (no export)
     GET  /api/tasks[?engagement=&target=]         live: offensive tasks
     GET  /api/tasks/{id}                          live: task state
     GET  /api/tasks/{id}/events[?after=&limit=]   live: event log (cursor-polled)
+    GET  /api/tasks/{id}/console[?after=&limit=]  live: terminal-style output lines (cursor-polled)
     GET  /api/tasks/{id}/graph                     live: exploration graph
     GET  /api/tasks/{id}/approvals                 live: pending approvals (grouped)
     GET  /api/tasks/{id}/decisions                 live: recorded decisions (crash recovery)
@@ -20,6 +25,15 @@ Routes (see ``dashboard/contract/API-CONTRACT.md``):
     POST /api/tasks/{id}/resume                     live: resume a parked run
     POST /api/tasks/{id}/decide                     live: approve/deny pending intents
     POST /api/tasks/{id}/stop                       live: stop (cooperative, or finalise if parked)
+    POST /api/engagements                            manage: create an engagement
+    POST /api/engagements/{slug}                     manage: update engagement metadata (incl. auth ref)
+    POST /api/engagements/{slug}/targets             manage: add a target
+    POST /api/engagements/{slug}/targets/archive     manage: archive a target
+    POST /api/engagements/{slug}/targets/repin       manage: re-pin a target to an address
+    POST /api/engagements/{slug}/scope               manage: add an include/exclude scope rule
+    POST /api/engagements/{slug}/scope/remove        manage: remove a scope rule
+    POST /api/engagements/{slug}/scope/check         manage: check a value against scope (read-only)
+    POST /api/findings/{finding_id}/mark             manage: record an analyst classification
     GET /  (+ static assets)  -> the built frontend in <dir>, if present; else a JSON hint.
 
 These run intrusive actions through the engine's own approval gate. Live updates use short-polling,
@@ -28,6 +42,7 @@ not SSE.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import urllib.parse
@@ -39,7 +54,8 @@ from typing import Any, Callable
 
 from aiszx.app import AppContext
 from aiszx.dashboard.live import LiveConflict, LiveNotFound, LiveService
-from aiszx.dashboard.service import DashboardService, NotFound
+from aiszx.dashboard.manage import ManageService
+from aiszx.dashboard.service import Conflict, DashboardService, NotFound
 
 _ENG = r"(?P<slug>[^/]+)"
 _TGT = r"(?P<target>[^/]+)"
@@ -55,6 +71,8 @@ def _live_routes(live: LiveService) -> list[tuple[re.Pattern, Callable[..., dict
     return [
         (re.compile(rf"^/api/tasks/{_TASK}/events$"),
          lambda m, q: live.events(_dec(m["task"]), int(_q1(q, "after") or 0), int(_q1(q, "limit") or 200))),
+        (re.compile(rf"^/api/tasks/{_TASK}/console$"),
+         lambda m, q: live.console(_dec(m["task"]), int(_q1(q, "after") or 0), int(_q1(q, "limit") or 200))),
         (re.compile(rf"^/api/tasks/{_TASK}/graph$"),
          lambda m, q: live.graph(_dec(m["task"]))),
         (re.compile(rf"^/api/tasks/{_TASK}/approvals$"),
@@ -78,6 +96,15 @@ def _routes(svc: DashboardService) -> list[tuple[re.Pattern, Callable[..., dict[
          lambda m, q: svc.target_findings(_dec(m["slug"]), _dec(m["target"]), q)),
         (re.compile(rf"^/api/engagements/{_ENG}/targets/{_TGT}/evidence$"),
          lambda m, q: svc.target_evidence(_dec(m["slug"]), _dec(m["target"]))),
+        (re.compile(rf"^/api/engagements/{_ENG}/targets/{_TGT}/history/(?P<run>[^/]+)$"),
+         lambda m, q: svc.target_run(_dec(m["slug"]), _dec(m["target"]), _dec(m["run"]))),
+        (re.compile(rf"^/api/engagements/{_ENG}/targets/{_TGT}/history$"),
+         lambda m, q: svc.target_history(_dec(m["slug"]), _dec(m["target"]))),
+        (re.compile(rf"^/api/engagements/{_ENG}/targets/{_TGT}/compare$"),
+         lambda m, q: svc.target_compare(_dec(m["slug"]), _dec(m["target"]),
+                                         _q1(q, "from"), _q1(q, "to"))),
+        (re.compile(rf"^/api/engagements/{_ENG}/targets/{_TGT}/report/location$"),
+         lambda m, q: svc.report_location(_dec(m["slug"]), _dec(m["target"]))),
         (re.compile(rf"^/api/engagements/{_ENG}$"),
          lambda m, q: svc.engagement_detail(_dec(m["slug"]))),
         (re.compile(r"^/api/engagements$"),
@@ -89,8 +116,64 @@ def _dec(s: str) -> str:
     return urllib.parse.unquote(s)
 
 
-def make_handler(svc: DashboardService, live: LiveService, static_dir: Path | None,
-                 *, dev_cors: bool, actor: str = "operator") -> type[BaseHTTPRequestHandler]:
+def _is_ip_or_localhost(hostname: str) -> bool:
+    """True for an IP literal or 'localhost'. A DNS-rebinding attack needs a DOMAIN that resolves to
+    loopback, so rejecting any domain name (while allowing IP literals) defeats it without blocking
+    legitimate direct access by IP (loopback or LAN)."""
+    if hostname == "localhost":
+        return True
+    try:
+        ipaddress.ip_address(hostname)
+        return True
+    except ValueError:
+        return False
+
+
+def _origin_is_self(origin: str, port: int) -> bool:
+    """True when an Origin header names this same server (IP/localhost host on our bound port). Used to
+    refuse cross-site (CSRF) writes in production; a page on a domain, or a different port, fails."""
+    try:
+        u = urllib.parse.urlparse(origin)
+    except ValueError:
+        return False
+    if u.scheme not in ("http", "https"):
+        return False
+    if not _is_ip_or_localhost(u.hostname or ""):
+        return False
+    oport = u.port if u.port is not None else (443 if u.scheme == "https" else 80)
+    return oport == port
+
+
+def _manage_routes(manage: ManageService) -> list[tuple[re.Pattern, Callable[..., dict[str, Any]]]]:
+    """Write routes — CLI/GUI parity. Each delegates to the same store the matching CLI command uses.
+
+    All anchored with ``$``, so the more specific target/scope sub-paths never shadow the collection
+    routes; order among them is therefore irrelevant.
+    """
+    return [
+        (re.compile(rf"^/api/engagements/{_ENG}/targets/archive$"),
+         lambda m, body: manage.archive_target(_dec(m["slug"]), body)),
+        (re.compile(rf"^/api/engagements/{_ENG}/targets/repin$"),
+         lambda m, body: manage.repin_target(_dec(m["slug"]), body)),
+        (re.compile(rf"^/api/engagements/{_ENG}/targets$"),
+         lambda m, body: manage.add_target(_dec(m["slug"]), body)),
+        (re.compile(rf"^/api/engagements/{_ENG}/scope/remove$"),
+         lambda m, body: manage.remove_scope(_dec(m["slug"]), body)),
+        (re.compile(rf"^/api/engagements/{_ENG}/scope/check$"),
+         lambda m, body: manage.check_scope(_dec(m["slug"]), str(body.get("value") or ""),
+                                            resolve=bool(body.get("resolve")))),
+        (re.compile(rf"^/api/engagements/{_ENG}/scope$"),
+         lambda m, body: manage.add_scope(_dec(m["slug"]), body)),
+        (re.compile(rf"^/api/engagements/{_ENG}$"),
+         lambda m, body: manage.update_engagement(_dec(m["slug"]), body)),
+        (re.compile(r"^/api/engagements$"),
+         lambda m, body: manage.create_engagement(body)),
+    ]
+
+
+def make_handler(svc: DashboardService, live: LiveService, manage: ManageService,
+                 static_dir: Path | None,
+                 *, actor: str = "operator") -> type[BaseHTTPRequestHandler]:
     routes = _routes(svc) + _live_routes(live)
     post_routes = [
         (re.compile(rf"^/api/tasks/{_TASK}/stop$"),
@@ -105,25 +188,24 @@ def make_handler(svc: DashboardService, live: LiveService, static_dir: Path | No
                                     goal=str(body.get("goal") or ""),
                                     objective=str(body.get("objective") or "web"),
                                     mode=str(body.get("mode") or "assisted"))),
-    ]
+        (re.compile(r"^/api/findings/(?P<finding>[^/]+)/mark$"),
+         lambda m, body: manage.mark_finding(_dec(m["finding"]), body)),
+    ] + _manage_routes(manage)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "AiszxenDashboard/1"
         protocol_version = "HTTP/1.1"
 
         # -- plumbing -------------------------------------------------------
-        def _cors(self) -> None:
-            if dev_cors:
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-                self.send_header("Access-Control-Allow-Headers", "Content-Type")
-
+        # No CORS headers are ever sent: the dashboard is same-origin (the built app is served from this
+        # same server, and the dev setup proxies through Vite so requests arrive same-origin). Without a
+        # cross-origin allowance, no other site can read a response. There is deliberately no permissive
+        # dev-CORS mode: it would let any page both drive and read the local API (the S3 hole).
         def _send_json(self, status: int, payload: Any) -> None:
             body = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
-            self._cors()
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
@@ -132,7 +214,6 @@ def make_handler(svc: DashboardService, live: LiveService, static_dir: Path | No
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
-            self._cors()
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
@@ -140,9 +221,39 @@ def make_handler(svc: DashboardService, live: LiveService, static_dir: Path | No
         def log_message(self, fmt: str, *args: Any) -> None:  # keep the console quiet
             pass
 
+        def _guard_request(self) -> bool:
+            """Refuse DNS-rebinding and cross-site requests before any routing. Applies to reads and
+            writes. On refusal it answers and closes the connection (the body is left undrained, so the
+            socket must not be reused). Returns True when the request may proceed."""
+            host = (self.headers.get("Host") or "")
+            hostname = host.rsplit(":", 1)[0].strip().strip("[]") if host else ""
+            if not _is_ip_or_localhost(hostname):
+                self.close_connection = True
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden", "detail": "Host not allowed"})
+                return False
+            # Cross-origin (CSRF) is always refused: a present Origin must name this same server.
+            origin = (self.headers.get("Origin") or "").strip()
+            if origin and not _origin_is_self(origin, self.server.server_address[1]):
+                self.close_connection = True
+                self._send_json(HTTPStatus.FORBIDDEN,
+                                {"error": "forbidden", "detail": "cross-origin request refused"})
+                return False
+            if self.command == "POST":
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    length = 0
+                ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                if length > 0 and ctype != "application/json":
+                    self.close_connection = True
+                    self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                                    {"error": "unsupported_media_type", "detail": "body must be application/json"})
+                    return False
+            return True
+
         def do_OPTIONS(self) -> None:  # noqa: N802
+            # No CORS headers: a cross-origin preflight gets no allowance, so the browser blocks the call.
             self.send_response(HTTPStatus.NO_CONTENT)
-            self._cors()
             self.end_headers()
 
         def do_HEAD(self) -> None:  # noqa: N802
@@ -150,6 +261,8 @@ def make_handler(svc: DashboardService, live: LiveService, static_dir: Path | No
 
         # -- routing --------------------------------------------------------
         def do_GET(self) -> None:  # noqa: N802
+            if not self._guard_request():
+                return
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             if path.startswith("/api/"):
@@ -158,6 +271,8 @@ def make_handler(svc: DashboardService, live: LiveService, static_dir: Path | No
                 self._handle_static(path)
 
         def do_POST(self) -> None:  # noqa: N802
+            if not self._guard_request():
+                return
             path = urllib.parse.urlparse(self.path).path
             body = self._read_json_body()
             for pattern, handler in post_routes:
@@ -191,7 +306,7 @@ def make_handler(svc: DashboardService, live: LiveService, static_dir: Path | No
                 self._send_json(HTTPStatus.OK, call(*args))
             except (NotFound, LiveNotFound):
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
-            except LiveConflict as exc:
+            except (LiveConflict, Conflict) as exc:
                 self._send_json(HTTPStatus.CONFLICT, {"error": "conflict", "detail": str(exc)})
             except Exception as exc:  # never leak a stack trace to the browser
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -236,7 +351,7 @@ def _content_type(path: Path) -> str:
 
 
 def serve(app: AppContext, *, host: str = "127.0.0.1", port: int = 8787,
-          static_dir: Path | None = None, dev_cors: bool = False) -> ThreadingHTTPServer:
+          static_dir: Path | None = None) -> ThreadingHTTPServer:
     """Build and return a running-capable server. Caller invokes serve_forever().
 
     Threaded so a browser's idle keep-alive/preconnect sockets cannot starve real requests (a plain
@@ -246,7 +361,8 @@ def serve(app: AppContext, *, host: str = "127.0.0.1", port: int = 8787,
     db_lock = threading.Lock()
     svc = DashboardService(app, lock=db_lock)
     live = LiveService(app, lock=db_lock)
-    handler = make_handler(svc, live, static_dir, dev_cors=dev_cors, actor=app.actor)
+    manage = ManageService(app, lock=db_lock)
+    handler = make_handler(svc, live, manage, static_dir, actor=app.actor)
     httpd = ThreadingHTTPServer((host, port), handler)
     httpd.daemon_threads = True  # don't let lingering handler threads block interpreter shutdown
     return httpd

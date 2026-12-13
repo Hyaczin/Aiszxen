@@ -1,0 +1,251 @@
+{
+  "engagement": "acme-q4",
+  "target": "198.51.100.37",
+  "mode": "latest",
+  "categories": {
+    "ports": {
+      "compared": true,
+      "from": {
+        "run_id": "2026-12-05_090000",
+        "command": "recon",
+        "profile": "standard",
+        "started_at": "2026-12-05T09:00:00Z"
+      },
+      "to": {
+        "run_id": "2026-12-11_142500",
+        "command": "recon",
+        "profile": "standard",
+        "started_at": "2026-12-11T14:25:00Z"
+      },
+      "opened": [
+        {
+          "protocol": "tcp",
+          "port": 443,
+          "state": "open"
+        }
+      ],
+      "closed": [
+        {
+          "protocol": "tcp",
+          "port": 80,
+          "state": "open"
+        }
+      ],
+      "state_changed": [],
+      "protocols": [
+        "tcp"
+      ],
+      "notes": []
+    },
+    "services": {
+      "compared": true,
+      "from": {
+        "run_id": "2026-12-05_090000",
+        "command": "recon",
+        "profile": "standard",
+        "started_at": "2026-12-05T09:00:00Z"
+      },
+      "to": {
+        "run_id": "2026-12-11_142500",
+        "command": "recon",
+        "profile": "standard",
+        "started_at": "2026-12-11T14:25:00Z"
+      },
+      "new": [
+        {
+          "service": "tcp/443",
+          "name": "https",
+          "product": "nginx",
+          "version": "1.25.3",
+          "extrainfo": null,
+          "tunnel": null
+        }
+      ],
+      "removed": [
+        {
+          "service": "tcp/80",
+          "name": "http",
+          "product": "Apache httpd",
+          "version": "2.4.41",
+          "extrainfo": null,
+          "tunnel": null
+        }
+      ],
+      "changed": [
+        {
+          "service": "tcp/22",
+          "changes": {
+            "version": {
+              "before": "8.2p1",
+              "after": "9.0p1"
+            }
+          },
+          "version_changed": true
+        }
+      ],
+      "notes": []
+    },
+    "web": {
+      "compared": true,
+      "from": {
+        "run_id": "2026-12-05_090000",
+        "command": "recon",
+        "profile": "standard",
+        "started_at": "2026-12-05T09:00:00Z"
+      },
+      "to": {
+        "run_id": "2026-12-11_142500",
+        "command": "recon",
+        "profile": "standard",
+        "started_at": "2026-12-11T14:25:00Z"
+      },
+      "endpoints_new": [
+        "https://198.51.100.37:443/"
+      ],
+      "endpoints_removed": [
+        "http://198.51.100.37:80/old"
+      ],
+      "endpoints_changed": [
+        {
+          "url": "http://198.51.100.37:80/",
+          "changes": {
+            "title": {
+              "before": "Home",
+              "after": "Welcome"
+            }
+          }
+        }
+      ],
+      "notes": [],
+      "technologies_new": [
+        {
+          "endpoint": "http://198.51.100.37:80/",
+          "name": "jQuery",
+          "version": "3.6.0"
+        }
+      ],
+      "technologies_removed": [
+        {
+          "endpoint": "http://198.51.100.37:80/",
+          "name": "PHP",
+          "version": "7.4"
+        }
+      ],
+      "technologies_changed": [
+        {
+          "endpoint": "http://198.51.100.37:80/",
+          "name": "Apache",
+          "before": "2.4.41",
+          "after": "2.4.52"
+        }
+      ],
+      "resources_new": [
+        "http://198.51.100.37:80/login"
+      ],
+      "resources_removed": [
+        "http://198.51.100.37:80/backup"
+      ]
+    },
+    "findings": {
+      "compared": true,
+      "from": {
+        "run_id": "2026-12-05_100000",
+        "command": "assess",
+        "profile": "standard",
+        "started_at": "2026-12-05T10:00:00Z"
+      },
+      "to": {
+        "run_id": "2026-12-11_150000",
+        "command": "assess",
+        "profile": "standard",
+        "started_at": "2026-12-11T15:00:00Z"
+      },
+      "new": [
+        {
+          "id": "F-0003",
+          "title": "Weak TLS configuration",
+          "severity": "high",
+          "confidence": "high",
+          "classification": "potential_vulnerability",
+          "where": "tcp/443"
+        }
+      ],
+      "not_reproduced": [
+        {
+          "id": "F-0002",
+          "title": "Verbose server banner",
+          "severity": "low",
+          "confidence": "low",
+          "classification": "unverified_hypothesis",
+          "where": "tcp/80"
+        }
+      ],
+      "changed": [
+        {
+          "id": "F-0001",
+          "title": "Directory listing enabled",
+          "changes": {
+            "severity": {
+              "before": "medium",
+              "after": "high"
+            },
+            "confidence": {
+              "before": "medium",
+              "after": "high"
+            },
+            "classification": {
+              "before": "potential_vulnerability",
+              "after": "confirmed_observation"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "summary": {
+    "counts": {
+      "ports.opened": 1,
+      "ports.closed": 1,
+      "ports.state_changed": 0,
+      "services.new": 1,
+      "services.removed": 1,
+      "services.changed": 1,
+      "web.endpoints_new": 1,
+      "web.endpoints_removed": 1,
+      "web.endpoints_changed": 1,
+      "web.technologies_changed": 1,
+      "web.technologies_new": 1,
+      "web.technologies_removed": 1,
+      "web.resources_new": 1,
+      "web.resources_removed": 1,
+      "findings.new": 1,
+      "findings.not_reproduced": 1,
+      "findings.changed": 1
+    },
+    "lines": [
+      "1 newly open port(s)",
+      "1 port(s) no longer open",
+      "1 new service(s)",
+      "1 removed service(s)",
+      "1 changed service(s)",
+      "1 new web endpoint(s)",
+      "1 web endpoint(s) no longer responding",
+      "1 changed web endpoint(s)",
+      "1 changed web technolog(y/ies)",
+      "1 new web technolog(y/ies)",
+      "1 web technolog(y/ies) no longer detected",
+      "1 newly discovered resource(s)",
+      "1 resource(s) no longer found",
+      "1 new finding(s)",
+      "1 finding(s) no longer reproduced",
+      "1 finding(s) with changed severity/confidence/classification"
+    ],
+    "compared": [
+      "ports",
+      "services",
+      "web",
+      "findings"
+    ],
+    "no_changes": false
+  }
+}

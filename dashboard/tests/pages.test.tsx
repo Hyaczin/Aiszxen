@@ -51,7 +51,7 @@ function expectHonest() {
   const words = main().textContent!;
   expect(words).not.toMatch(/\b(safe|clean|all clear)\b/i);
   expect(words).not.toMatch(/undefined|NaN|\[object/);
-  expect(screen.queryByRole("button", { name: /reveal|download|start|stop|approve|new engagement/i })).toBeNull();
+  expect(screen.queryByRole("button", { name: /reveal|download|start|stop|approve|purge|generate/i })).toBeNull();
 }
 
 describe("Overview", () => {

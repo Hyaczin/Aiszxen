@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import sys
 
 from aiszx.app import AppContext
 from aiszx.cli.commands import engagement_slug, help_handler
 from aiszx.cli.output import emit_json, format_decision, kv, table
-from aiszx.core.errors import AiszxError
+from aiszx.core.errors import AiszxError, ValidationError
 from aiszx.targets.engagements import ACTIVE
 
 
@@ -170,12 +171,28 @@ def cmd_repin(ctx: AppContext, args: argparse.Namespace) -> int:
     from aiszx.targets.scope import INCLUDE
 
     eng = ctx.engagements().get(engagement_slug(ctx, args))
+    targets = ctx.targets()
+    # Validate BEFORE touching scope, so a mistyped address can never widen it: re-pin takes a single
+    # plain IP (no CIDR/hostname), and the target must already exist.
+    try:
+        ipaddress.ip_address(args.ip)
+    except ValueError:
+        raise ValidationError(
+            f"'{args.ip}' is not a plain IP address; re-pin takes one host address") from None
+    targets.get(eng, args.target)  # NotFoundError (and no scope change) if the target is unknown
+
     scope = ctx.scope()
     outcome = scope.add(eng, args.ip, INCLUDE, note="HTB re-pin")
-    print(f"scope: {'added' if outcome.created else 'already present'} include {outcome.rule.describe()}")
     if outcome.created:
         scope.write_mirror(eng)
-    t = ctx.targets().repin(eng, args.target, args.ip)
+    try:
+        t = targets.repin(eng, args.target, args.ip)
+    except AiszxError:
+        if outcome.created:  # don't leave scope widened by a re-pin that failed afterwards
+            scope.remove(eng, args.ip, INCLUDE)
+            scope.write_mirror(eng)
+        raise
+    print(f"scope: {'added' if outcome.created else 'already present'} include {outcome.rule.describe()}")
     print(f"re-pinned {t.canonical}: {', '.join(t.current_addresses)}")
     names = [t.canonical] + ctx.targets().vhost_names(t)
     if args.hosts:

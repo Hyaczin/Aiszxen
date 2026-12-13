@@ -111,3 +111,33 @@ def test_main_help_ends_with_a_quick_start():
     # placeholders must look like placeholders, and the invocation must work without a PATH entry
     assert "<ip>" in text and " IP " not in text
     assert "\n  pentest.py" not in text
+
+
+def test_repin_rejects_non_ip_without_widening_scope(cli, capsys):
+    assert cli("init") == 0
+    assert cli("scope", "add", "10.10.10.0/24") == 0
+    assert cli("target", "add", "10.10.10.5") == 0
+    capsys.readouterr()
+    # a CIDR is not a plain IP -> refused (exit 2), and nothing is added to scope
+    assert cli("target", "repin", "10.10.10.5", "198.51.100.0/24") == 2
+    assert "not a plain IP" in capsys.readouterr().err
+    assert cli("scope", "check", "198.51.100.10") == 3  # still out of scope
+
+
+def test_repin_unknown_target_leaves_scope_untouched(cli, capsys):
+    assert cli("init") == 0
+    assert cli("scope", "add", "10.10.10.0/24") == 0
+    capsys.readouterr()
+    assert cli("target", "repin", "10.10.10.99", "198.51.100.5") == 4  # unknown target
+    capsys.readouterr()
+    assert cli("scope", "check", "198.51.100.5") == 3  # address never reached scope
+
+
+def test_repin_valid_adds_scope_and_succeeds(cli, capsys):
+    assert cli("init") == 0
+    assert cli("scope", "add", "10.10.10.0/24") == 0
+    assert cli("target", "add", "10.10.10.5") == 0
+    capsys.readouterr()
+    assert cli("target", "repin", "10.10.10.5", "203.0.113.50") == 0
+    assert "re-pinned" in capsys.readouterr().out
+    assert cli("scope", "check", "203.0.113.50") == 0  # now in scope

@@ -81,6 +81,13 @@ Severity and risk are **different scales** — never share a visual language.
 {
   "slug": "htb-labs",
   "name": "HTB labs",
+  // editable metadata (G28) — the values the edit form shows and changes. Any may be null.
+  "description": "Hack The Box lab engagement",
+  "authorisation_ref": "LOA-2026-014",
+  "valid_from": "2026-12-01T00:00:00Z",
+  "valid_until": "2026-12-31T23:59:59Z",
+  "validity": "active",          // active | not_yet_valid | expired | archived
+  "max_safety": "active_noisy",  // null, or: passive | active_safe | active_noisy | intrusive
   "targets": [
     {
       "canonical": "10.10.11.42",
@@ -92,7 +99,14 @@ Severity and risk are **different scales** — never share a visual language.
       "last_run": { "run_id": "R-20261211-2", "command": "full", "status": "completed",
                     "ended_at": "2026-12-11T20:14:03Z" }
     }
+    // Archived targets are NOT listed here. Re-adding an archived target (POST .../targets)
+    // reactivates it — that is how the GUI "restores" one.
   ],
+  // scope rules (G27) — shown here so an engagement with no active targets can still display/edit them.
+  "scope": {
+    "includes": [ { "action": "include", "type": "cidr", "value": "10.10.11.0/24", "note": null } ],
+    "excludes": [ { "action": "exclude", "type": "ip", "value": "10.10.11.1", "note": "gateway" } ]
+  },
   // coverage_summary.total = one row per module-unit check (latest attempt across runs).
   // coverage_summary.open  = checks still open or stale (the engine's own count), NOT "issue found".
   "coverage_summary": { "open": 2, "total": 11 },
@@ -183,6 +197,115 @@ Returns the raw file(s) for one evidence id and writes an audit entry (actor = t
 operator identity). Until 1b lands, raw files are listed but not openable. Reviewer sessions
 never get this endpoint; the server must refuse it for them.
 
+### `GET /api/engagements/{slug}/targets/{target}/history` — past runs (list)
+`{ engagement, target, runs: [ { run_id, command, profile, status, started_at, ended_at,
+duration_s, summary, evidence_count } ] }`. **`summary`** (G35) is the run's own count map, and its
+**keys depend on the command** — for a scan they are module-execution states (`COMPLETED`, `FAILED`, …);
+for `report` they are `{ findings, files }`; for `assess`, `{ findings, … }`. It is **not** a fixed
+`{state: count}` map, and not the per-unit list (that is the detail endpoint's `units`). Render it
+generically (label → count). `profile` is `null` when the command has none (`report`/`assess`) — never
+the literal `"-"`. Safe fields only — no workspace path, no per-attempt output. Mirrors `history TARGET`.
+Empty `runs` ⇒ "No runs yet".
+
+### `GET /api/engagements/{slug}/targets/{target}/history/{run_id}` — one run, in detail
+`{ engagement, target, run: { run_id, command, profile, status, started_at, ended_at, duration_s,
+safety_ceiling, pinned_address, modules, evidence_count }, units: [ { module_id, unit_key, state,
+attempts, started_at, ended_at, duration_s, detail } ] }`. `detail` is a **redacted** one-line
+outcome. Filesystem paths and raw attempt output are deliberately omitted (that is evidence, behind
+the reveal flow). `404` if the run id is unknown for the target.
+
+### `GET /api/engagements/{slug}/targets/{target}/compare[?from=&to=]` — run-to-run diff
+Mirrors `report compare`, but **read-only**: it does not write a compare artifact to disk. Without
+`from`/`to` it compares the two most recent runs per category (`mode: "latest"`); with both it compares
+those two explicitly (`mode: "explicit"`), ordering them oldest→newest by start time. The whole diff is
+redacted. A full worked example — all four categories compared, with at least one entry in every list — is
+in **`./sample/compare.sample.json`** (generated from seeded data, not hand-written). Shape (G30/G34):
+
+```jsonc
+{
+  "engagement": "...", "target": "...",
+  "mode": "latest" | "explicit",
+  "categories": {
+    // A category is COMPARED only when two runs each have that category's data. Each run reference is
+    // { run_id, command, profile, started_at }. ports/services/web compare recon runs; findings compares
+    // the two most recent `assess` runs (so a category's from/to run_ids may differ from another's).
+    "ports": { "compared": true, "from": {run}, "to": {run},
+               "opened":  [ { "protocol", "port", "state" } ],   // open in `to`, not in `from`
+               "closed":  [ { "protocol", "port", "state" } ],   // open in `from`, not in `to`
+               "state_changed": [ { "protocol", "port", "before", "after" } ],  // before/after are state strings
+               "protocols": ["tcp" | "udp"], "notes": [string] },
+    "services": { "compared": true, "from": {run}, "to": {run},
+                  // new/removed: one service each. `service` is the "proto/port" key; the rest are nmap
+                  // service fields (any may be null).
+                  "new":     [ { "service", "name", "product", "version", "extrainfo", "tunnel" } ],
+                  "removed": [ { "service", "name", "product", "version", "extrainfo", "tunnel" } ],
+                  // changed: `changes` holds ONLY the fields that differ (subset of name/product/version/
+                  // extrainfo/tunnel), each { before, after }. version_changed = product or version differed.
+                  "changed": [ { "service", "changes": { "<field>": { "before", "after" } }, "version_changed" } ],
+                  "notes": [string] },
+    "web": { "compared": true, "from": {run}, "to": {run},
+             "endpoints_new":     [ "<url>" ],   // endpoints_new/removed are bare URL strings
+             "endpoints_removed": [ "<url>" ],
+             // endpoints_changed: `changes` = subset of status_code/title/server/location that differ.
+             "endpoints_changed": [ { "url", "changes": { "<field>": { "before", "after" } } } ],
+             // technologies_* present ONLY when whatweb completed in both runs (else a note says so).
+             "technologies_new":     [ { "endpoint", "name", "version" } ],   // version may be null
+             "technologies_removed": [ { "endpoint", "name", "version" } ],
+             "technologies_changed": [ { "endpoint", "name", "before", "after" } ],  // before/after are versions
+             // resources_* present ONLY when content discovery completed in both runs (else a note). Bare URLs.
+             "resources_new":     [ "<url>" ],
+             "resources_removed": [ "<url>" ],
+             "notes": [string] },
+    "findings": { "compared": true, "from": {run}, "to": {run},
+                  // new/not_reproduced: one finding each, briefed. `where` = service key ("tcp/443") or a
+                  // target URL. No evidence file names/paths are carried (see note below).
+                  "new":            [ { "id", "title", "severity", "confidence", "classification", "where" } ],
+                  "not_reproduced": [ { "id", "title", "severity", "confidence", "classification", "where" } ],
+                  // changed: `changes` = subset of severity/confidence/classification that differ, each
+                  // { before, after }. (This is the ASSESSMENT verdict, NOT an analyst's mark — see below.)
+                  "changed": [ { "id", "title", "changes": { "<field>": { "before", "after" } } } ] },
+    // When a category cannot be compared it carries ONLY a reason, never partial diff arrays:
+    "<category>": { "compared": false, "reason": "only 0 run(s) with service identification; nothing to compare yet" }
+  },
+  "summary": {
+    "counts": { "ports.opened": 1, "services.new": 1, ... },  // flat <category>.<key> → count, compared categories only
+    "lines": ["1 newly open port(s)", ...],                   // human summary, empty when nothing changed
+    "compared": ["ports", "services", "web", "findings"],     // which categories were compared
+    "no_changes": false                                       // true iff something was compared but every diff is empty
+  }
+}
+```
+
+A category is **not compared** when fewer than two runs carry its data (`reason` begins `"only N run(s) with …"`),
+or — in explicit mode — when a named run lacks that category (`reason`: `"run(s) <id> have no …"`). `notes` warns
+of coverage caveats (a protocol scanned in only one run, differing profiles, incomplete units, or whatweb/content
+discovery not run in both). **Errors:** an unknown `from`/`to` run id → `404`; supplying only one of `from`/`to`
+(both or neither required) → `409`.
+
+**Findings detail (G34):** `new`/`not_reproduced` entries carry `severity` (`info|low|medium|high|critical`),
+`confidence` (`low|medium|high`) and `classification` (the five-value rule vocabulary). A `changed` entry reports
+any of **severity, confidence, classification** that differ — `changes` contains only the subset that actually
+changed. This is the **assessment verdict** recorded by the engine, **not** an analyst's `mark`: an analyst
+classification set via `POST /findings/{id}/mark` lives in a separate column and does **not** appear here or count
+as a change. **No raw evidence file name or path is present in any `/compare` entry** — the comparator never
+selects a finding's `evidence` list, and `where`/`location`/web URLs are target-facing (host/port/URL), the same
+sanitised values `/report` already shows; the whole response is additionally run through the redactor (G1/G18).
+
+### `GET /api/engagements/{slug}/targets/{target}/report/location` — where report files live
+`{ engagement, target, directory, consolidated_enabled, exists, files: [ { name, format, size,
+modified } ], generate_hint }`. The dashboard does **not** generate reports (export is CLI-only); this
+read-only endpoint tells the operator **where** the CLI writes a target's reports — the stable
+`consolidated/` latest-view directory — and lists any report files already there (no contents).
+`generate_hint` is the exact CLI command to produce them, shown verbatim — it names the engagement
+(`-e <slug>`) always, and prepends `--data-dir <path>` whenever the dashboard is serving a **non-default**
+data directory, so pasting the hint reaches the **same** workspace the dashboard reads rather than a fresh
+default one (B1). Shape: `python3 pentest.py [--data-dir <path>] -e <slug> report <target>`. `directory` is
+an **absolute** path and is always present (even when `exists` is false and `files` is empty — the dir is
+created on first report). `format` ∈ `markdown | html | json`. Report files are the sanitised deliverable
+(`report.md`/`.html`/`.json`), so their names and this workspace path are safe to show — it is the
+operator's own machine, and the CLI prints the same path. Show it in the UI (e.g. the console/output
+area) so the browser surfaces the location the way the terminal does.
+
 ---
 
 ## Contract gap resolutions (G1–G14)
@@ -229,6 +352,35 @@ G15–G19 (found during the read-only frontend build) are **fixed** in the contr
 - **G20** `checked` (per-target and `checked_targets`) means **at least one completed run** — one
   definition everywhere; failed-only / still-running targets are not checked. The engine stores run
   status uppercase (`COMPLETED`); the server lower-cases it in `last_run.status`.
+
+G30–G33 (found during the phase-2 frontend build) are **fixed** in the contract above and the samples:
+- **G30** the full `/compare` response is documented above and in `./sample/compare.sample.json`
+  (generated from seeded data, not hand-written): `mode`, per-category `compared`/diff/`reason`, and the
+  flat `summary`. A not-compared category carries only a `reason` — never partial diff arrays.
+- **G34** the per-entry fields of every services/web/findings list are now documented above (no more
+  `[...]`), including how `changed` gives `{ before, after }` per field; the sample compares **all four**
+  categories with ≥1 entry in every list. Findings `changed` spans severity/confidence/classification;
+  an analyst `mark` is NOT reflected. Confirmed no evidence file name/path is carried in any entry.
+- **G31** `mark`: an omitted/blank `note` is kept (`COALESCE`); `"clear"` drops only the classification;
+  `finding_id` is globally unique, so the mark path carries no engagement/target.
+- **G32** `history`/`history/{run_id}`: unit `state` ∈ `PENDING | RUNNING | COMPLETED | FAILED | SKIPPED |
+  INTERRUPTED | RECOVERY_REQUIRED`; `modules` is a list of module-id strings; `duration_s` may be `null`;
+  run `status` is lower-cased (same convention as `last_run.status`).
+- **G33** `/report/location`: `directory` is **absolute** and always present (even when `exists` is
+  false); report file names come from the engine as `report.<ext>`; `generate_hint` is the exact,
+  copy-pasteable CLI command (see B1 above).
+- **G35** `/history` list: the per-run count field is named **`summary`** (not `units` — that name is
+  the detail endpoint's per-unit list) and its keys are **command-dependent** (scan = module-execution
+  states; `report` = `{findings, files}`; etc.), so render it generically. `profile` is normalised to
+  `null` for commands with none (`report`/`assess`); the endpoint never returns the engine's `"-"`
+  sentinel. Same normalisation on the detail endpoint's `run.profile`.
+
+**Bugs found in review and fixed (B1/B2):**
+- **B1** `/report/location` `generate_hint` now includes `-e <slug>` always and `--data-dir <path>` when
+  the served data directory is non-default, so the hint reaches the same workspace (it previously named
+  neither and could point the CLI at a different default workspace).
+- **B2** `/compare` now answers `404` for an unknown run id (was `500`) and `409` when only one of
+  `from`/`to` is supplied (was `500`).
 
 ## Live phase (implemented; polling, not SSE)
 
@@ -282,6 +434,15 @@ text/payloads are redacted. A full worked example of every live shape is in **`.
 - `GET /api/tasks/{id}/events?after=<id>&limit=<=500` → `{ "events": [ { id, ts, level, event, message,
   intent_id, context } ], "cursor": <id> }`. `id` is a monotonic integer; poll with `after = cursor`.
   `intent_id` may be null; `context` is a small object (e.g. `{actor, note}` on `approval.*`).
+- `GET /api/tasks/{id}/console?after=<id>&limit=<=500` → `{ "lines": [ { id, ts, stream, text } ],
+  "cursor": <id> }` — the run as **terminal lines**, for the in-browser output console. The same
+  verbose narration the CLI prints (`progress` events, verbatim) plus, for each attempt, a `$ <cmd>`
+  line (the already-redacted argv, exactly as the engine stored it) and a `-> <status> exit <n> <t>s`
+  result line; approvals and task lifecycle appear as single lines. Everything is redacted; raw tool
+  stdout/stderr is **not** streamed (it is file evidence, revealed via the evidence flow, not here).
+  `stream` ∈ `system | log | cmd | result`. Cursor-polled like `/events`: a `line.id` is its source
+  event id (an attempt yields two lines sharing that id), `cursor` is the last event id, so
+  `after = cursor` never re-sends a line. It is **read-only** — a view of the run, never an input to it.
 - `GET /api/tasks/{id}/graph` → `{ "nodes": [ { id, kind, ref_id, label, state, payload } ], "edges":
   [ { src, dst, relation, meta } ] }`. An intent node's `ref_id` is the `intent_id`; node `id` is like
   `intent:<id>`, `asset:<kind>:<key>`, `goal:<task_id>`. Edges reference node `id`s.
@@ -347,10 +508,67 @@ Human-tier intents park at `waiting_approval`; the operator decides, then the ru
   task summary carries `stop_requested` + `stop_reason`. Read the stop time from that event.
 - **Running actions:** `GET /api/tasks/{id}` carries `running_intents` (count currently executing).
 
+## Management phase (implemented — CLI/GUI parity)
+
+The GUI can do what the terminal does; neither replaces the other. Every write below delegates to the
+**same engine store** the matching CLI command uses, so behaviour, validation and safety are identical
+on both surfaces. On success the response carries a confirming flag (`created`/`updated`/`added`/
+`archived`/`removed`/`repinned`). Errors: `404 {error:"not_found"}` for an unknown engagement;
+`409 {error:"conflict", detail:"<engine message>"}` for any engine refusal (duplicate slug, out-of-scope
+target, archived engagement, bad value). All writes serialise on the server's shared DB lock.
+
+- `POST /api/engagements` body `{ slug, name?, description?, authorisation_ref?, valid_from?, valid_until? }`
+  → `{ slug, name, authorisation_ref, validity, created: true }`. Mirrors `engagement add`. 409 on
+  duplicate slug or bad date range; 409 if `slug` is blank.
+- `POST /api/engagements/{slug}` body `{ name?, description?, authorisation_ref?, valid_from?,
+  valid_until?, max_safety?, clear?: ["valid_from"|"valid_until"|"max_safety"|"authorisation_ref"|"description"] }`
+  → `{ slug, name, authorisation_ref, validity, max_safety, updated: true }`. Mirrors `engagement update`.
+  The **authorisation reference is set here, exactly as in the terminal** — a normal field, no extra
+  gate; the engine's own authorisation/validity checks still govern whether intrusive runs may start.
+  - An omitted field (or one sent as `""`/blank) is **left unchanged** — an empty string never
+    silently wipes a value. **To blank a field, name it in `clear`** (G28). `max_safety` ∈ `passive |
+    active_safe | active_noisy | intrusive`. Dates (`valid_from`, `valid_until`): `YYYY-MM-DD` (a bare
+    date = start/end of that UTC day) or full ISO-8601 (e.g. `2026-11-25T16:00:00Z`); a bad date → 409.
+    `validity` (read-only, computed) ∈ `active | not_yet_valid | expired | archived`.
+- `POST /api/engagements/{slug}/targets` body `{ target, add_to_scope?, resolve?, notes? }` →
+  `{ engagement, canonical, kind, in_scope, added: true }`. Mirrors `target add`. **An out-of-scope
+  target is refused with 409** unless `add_to_scope: true` (mirrors `target add --scope`, which
+  includes exactly that target). `resolve` (default = engine config) controls hostname resolution.
+- `POST /api/engagements/{slug}/targets/archive` body `{ target }` → `{ engagement, canonical,
+  archived: true, changed }`. Mirrors `target remove` (archive, **reversible**: re-adding the target
+  via `POST .../targets` reactivates it — there is no separate "restore" call). Archived targets are
+  not listed by the engagement endpoint. Purge (irreversible) is **not** exposed to the GUI; CLI-only.
+- `POST /api/engagements/{slug}/targets/repin` body `{ target, ip }` → `{ engagement, canonical,
+  address, repinned: true }`. Mirrors `target repin`. `ip` must be a **single plain IP address** (no
+  CIDR, no hostname) → 409 otherwise. The target must already exist → 409 otherwise. The address is
+  added as an include rule as part of the re-pin; if the re-pin then fails, a rule added here is rolled
+  back, so a failed re-pin never widens scope.
+- `POST /api/engagements/{slug}/scope` body `{ value, exclude?, note? }` → `{ engagement, value,
+  action, added: true }`. Mirrors `scope add` (`exclude: true` → an exclude rule).
+- `POST /api/engagements/{slug}/scope/remove` body `{ value, exclude? }` → `{ engagement, value,
+  action, removed: true }`. Mirrors `scope remove`.
+- `POST /api/engagements/{slug}/scope/check` body `{ value, resolve? }` → `{ engagement, value,
+  in_scope, reasons, warnings }`. **Read-only** (makes no change); mirrors `scope check`. Use it to
+  preview a decision before adding a target or rule.
+- `POST /api/findings/{finding_id}/mark` body `{ classification, note? }` → `{ finding_id,
+  classification, effective_classification, marked: true }`. Mirrors `findings mark`. `classification`
+  is one of `confirmed_observation | potential_vulnerability | unverified_hypothesis | false_positive
+  | requires_manual_validation`, or `"clear"` to drop the analyst override (then
+  `effective_classification` falls back to the rule's own classification). The analyst decision is
+  kept across re-assessments. `409` on an unknown classification; `404` on an unknown finding.
+  - **`note` (G31):** omitting `note`, or sending it as `""`/blank, **keeps** any existing note
+    (`COALESCE`, matching the CLI) — it is never silently wiped. `"clear"` drops only the classification
+    override; it leaves the note untouched. `finding_id` is **globally unique** (a primary key), so no
+    engagement/target appears in the path — the id alone identifies the finding.
+
 ## Explicitly NOT in this phase (will 404 / not exist yet)
 
 - Risk plates UI, and the Settings page (the per-job `mode` already carries the auto-run choice).
 - Reviewer downloads (buttons absent **and** the server refuses such requests).
+- **Report file export** (writing `md`/`html`/`json` report files, as `report TARGET` does). The
+  dashboard already *renders* the report model (`/report`) and the compare diff (`/compare`) in the
+  browser; emitting downloadable report files is download-adjacent, so it waits on the same owner
+  decision as reviewer downloads.
 - SSE/WebSocket streaming (the live view polls `/events`).
 
 ## Conventions
@@ -359,3 +577,9 @@ Human-tier intents park at `waiting_approval`; the operator decides, then the ru
 - Unknown-target or unknown-engagement: `404` with `{ "error": "not_found" }`.
 - The frontend must tolerate any section being empty (e.g. a target with no findings, no web,
   no services) — the sample covers the populated case; also test the empty case.
+- **Request guard (S1/S3).** The server refuses DNS-rebinding and cross-site requests on every route:
+  a `Host` header that is not an IP literal or `localhost` → `403`; a present `Origin` that is not this
+  same server (its own host+port) → `403`; a POST whose body is not `application/json` → `415`. The
+  same-origin app meets all three automatically (relative `/api` paths, `Content-Type: application/json`).
+  No CORS headers are ever sent and there is no cross-origin dev mode, so no other site can read a
+  response or drive the API. The dev setup reaches the backend through the Vite proxy (same-origin).

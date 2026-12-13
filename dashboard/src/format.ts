@@ -19,6 +19,14 @@ export function time(value: string | Date): string {
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/** "1 h 2 min 3 s". Under a minute with one decimal. */
+export function elapsed(seconds: number): string {
+  const tenths = Math.round(seconds * 10) / 10;
+  if (tenths < 60) return `${tenths} s`;
+  const s = Math.round(seconds);
+  return [[Math.floor(s / 3600), "h"], [Math.floor((s % 3600) / 60), "min"], [s % 60, "s"]].filter(([n]) => n).map(([n, unit]) => `${n} ${unit}`).join(" ");
+}
+
 export function bytes(n: number): string {
   if (n < 1024) return plural(n, "byte");
   return n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 ** 2).toFixed(1)} MB`;
