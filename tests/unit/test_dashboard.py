@@ -12,10 +12,11 @@ import pytest
 
 from aiszx.app import AppContext
 from aiszx.dashboard.service import DashboardService, NotFound
-from aiszx.dashboard.live import LiveService, LiveConflict, LiveNotFound
+from aiszx.dashboard.live import ALWAYS_GATED_RISKS, LiveService, LiveConflict, LiveNotFound
 from aiszx.dashboard.server import serve
 from aiszx.offensive.store import OffensiveStore
 from aiszx.offensive.models import INTENT_TYPES, IntentCandidate
+from aiszx.offensive.validator import IntentValidator
 from aiszx.dashboard.runmanager import RunManager
 
 pytest.importorskip("jinja2")
@@ -343,6 +344,30 @@ def test_approvals_members_carry_scope_and_decisions_are_recorded(app):
     assert len(rec) == 1
     assert rec[0]["intent_id"] == intent.id and rec[0]["decision"] == "denied"
     assert rec[0]["decided_by"] == "tester" and rec[0]["note"] == "not in scope"
+
+
+def test_engine_always_gates_intrusive_and_destructive_even_in_auto(app):
+    """G26 (safety): the engine's hard floor keeps intrusive/destructive gated in EVERY mode, even
+    'auto' with an empty auto_gated_risks. If this ever regresses, auto could run them unattended."""
+    v = IntentValidator(app.config.offensive, is_in_scope=lambda _v: True)
+    assert app.config.offensive.approval_auto_risks == ()  # default: nothing extra gated under auto
+    for name, spec in INTENT_TYPES.items():
+        if spec.risk in ("intrusive", "destructive"):
+            for mode in ("assisted", "semi_auto", "auto"):
+                assert v.approval_required(spec, mode) is True, f"{name} not gated in {mode}"
+    # a lower-tier risk really is auto-eligible under auto (so the floor is specific, not blanket)
+    lower = next(s for s in INTENT_TYPES.values() if s.risk == "active_noisy")
+    assert v.approval_required(lower, "auto") is False
+
+
+def test_approval_policy_reports_the_hard_floor(app):
+    """G26: the exposed policy must carry always_gated_risks so the UI never computes that 'auto' runs
+    intrusive/destructive, whatever auto_gated_risks holds."""
+    live = LiveService(app, runs=_fake_runs(app))
+    pol = live.policy()["approval_policy"]
+    assert set(pol["always_gated_risks"]) == set(ALWAYS_GATED_RISKS) == {"intrusive", "destructive"}
+    store, task = _make_task(app)
+    assert live.state(task.id)["approval_policy"]["always_gated_risks"] == list(ALWAYS_GATED_RISKS)
 
 
 def test_resume_guards_terminal(app):

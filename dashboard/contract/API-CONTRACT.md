@@ -268,11 +268,15 @@ text/payloads are redacted. A full worked example of every live shape is in **`.
   `last_event_id` (poll cursor).
   - **plan** = `{ subgoals: [ { id, label, status, rationale } ], current: <id|null>, version: <int> }`;
     subgoal `status`: `pending | active | done | abandoned`.
-  - **approval_policy** = `{ assisted: "all"|"none", semi_auto_gated_risks: [risk], auto_gated_risks:
-    [risk] }` — what still needs asking per mode (frontend Q4). Rule: `assisted` gates everything when
-    `"all"`; under `semi_auto` the risks in `semi_auto_gated_risks` stay gated (others auto-run); under
-    `auto` the risks in `auto_gated_risks` stay gated. In practice intrusive/destructive always surface
-    for approval (other `allow_*` config independently permits a type at all).
+  - **approval_policy** = `{ always_gated_risks: [risk], assisted: "all"|"none", semi_auto_gated_risks:
+    [risk], auto_gated_risks: [risk] }` — what still needs asking (frontend Q4/G26). **Hard floor first:**
+    `always_gated_risks` (`["intrusive","destructive"]`) are gated in **every** mode regardless of the
+    other fields — the engine enforces this in `validator.approval_required` before any per-mode check,
+    so intrusive/destructive **never** auto-run even when `auto_gated_risks` is empty (the common
+    default). Then per mode: `assisted` gates everything when `"all"`; `semi_auto` also gates the risks
+    in `semi_auto_gated_risks`; `auto` also gates the risks in `auto_gated_risks`. **Compute "runs
+    without asking" as the risks NOT in `always_gated_risks ∪ <mode's list>`** — do not read a field in
+    isolation. (Separately, `allow_*` config decides whether an intent type is permitted to exist at all.)
 - `GET /api/policy` → `{ approval_policy, modes: [mode], risk_order: [risk] }` — the same policy
   **without a task** (G23), so the start form can preview what each mode runs without asking.
 - `GET /api/tasks/{id}/events?after=<id>&limit=<=500` → `{ "events": [ { id, ts, level, event, message,

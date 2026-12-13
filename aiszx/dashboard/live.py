@@ -34,6 +34,12 @@ from aiszx.targets.identity import normalise_target
 
 _MODES = ("assisted", "semi_auto", "auto")
 
+# Risks the engine ALWAYS gates for human approval, in every mode, whatever the config says. This
+# mirrors the hard floor in aiszx.offensive.validator.approval_required (`if spec.risk in
+# ("intrusive","destructive"): return True`), which runs before the per-mode config check — so
+# auto_gated_risks being empty never lets these run unattended. Pinned by a test against the engine.
+ALWAYS_GATED_RISKS = ("intrusive", "destructive")
+
 # Approval steps and grouping caps, from the accepted risk mapping (round 2). Never grouped above
 # the cap; intrusive/destructive/unknown are never grouped (cap 1).
 _STEPS = {"passive": 1, "active_safe": 1, "active_noisy": 2, "intrusive": 2, "destructive": 3}
@@ -138,13 +144,16 @@ class LiveService:
             return "undecided"
 
     def _approval_policy(self) -> dict[str, Any]:
-        """What runs without asking, read from config so the UI can show it (frontend Q4). The rule
-        (see validator.approval_required): assisted -> all gated when 'all'; semi_auto -> risks in
-        semi_auto_risks stay gated (others auto); auto -> risks in auto_risks stay gated. Other
-        allow_* config flags independently decide whether an intent type is permitted at all, and the
-        caps mean intrusive/destructive always surface for approval in practice."""
+        """What runs without asking, read from config so the UI can show it (frontend Q4/G26). The rule
+        (see validator.approval_required): intrusive & destructive are ALWAYS gated first (hard floor,
+        every mode) — this is `always_gated_risks`; THEN assisted -> all gated when 'all'; semi_auto ->
+        risks in semi_auto_gated_risks stay gated; auto -> risks in auto_gated_risks stay gated. So the
+        effective gated set for a mode is always_gated_risks ∪ that mode's list, and auto_gated_risks
+        being empty never lets intrusive/destructive run unattended. Compute 'runs without asking' as
+        the risks NOT in the effective set."""
         off = self.app.config.offensive
-        return {"assisted": off.approval_assisted,
+        return {"always_gated_risks": list(ALWAYS_GATED_RISKS),
+                "assisted": off.approval_assisted,
                 "semi_auto_gated_risks": list(off.approval_semi_auto_risks),
                 "auto_gated_risks": list(off.approval_auto_risks)}
 

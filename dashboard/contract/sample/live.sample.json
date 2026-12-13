@@ -49,6 +49,7 @@
     "pending_approvals": 3,
     "running_intents": 0,
     "approval_policy": {
+      "always_gated_risks": ["intrusive", "destructive"],
       "assisted": "all",
       "semi_auto_gated_risks": ["intrusive", "destructive"],
       "auto_gated_risks": ["intrusive", "destructive"]
@@ -59,6 +60,7 @@
 
   "GET /api/policy": {
     "approval_policy": {
+      "always_gated_risks": ["intrusive", "destructive"],
       "assisted": "all",
       "semi_auto_gated_risks": ["intrusive", "destructive"],
       "auto_gated_risks": ["intrusive", "destructive"]
