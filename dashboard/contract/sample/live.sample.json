@@ -1,0 +1,130 @@
+{
+  "_comment": "SAMPLE for the live-phase endpoints. Faithful to aiszx.dashboard.live output. Invented lab data; already redactor-processed ([REDACTED] is the real mask). Keys grouped by endpoint.",
+
+  "GET /api/tasks": {
+    "tasks": [
+      {
+        "task_id": "OT-20261213-01",
+        "target": "10.10.11.42",
+        "goal": "find and confirm a foothold on the web service",
+        "objective": "web",
+        "mode": "assisted",
+        "phase": "attack",
+        "status": "waiting_approval",
+        "scope": "in_scope",
+        "stop_requested": false,
+        "stop_reason": null,
+        "started_at": "2026-12-13T09:02:10Z",
+        "ended_at": null,
+        "stats": { "intents_total": 7, "intents_completed": 4, "assets": 3, "findings": 1 },
+        "active": true
+      }
+    ]
+  },
+
+  "GET /api/tasks/{id}": {
+    "task_id": "OT-20261213-01",
+    "target": "10.10.11.42",
+    "goal": "find and confirm a foothold on the web service",
+    "objective": "web",
+    "mode": "assisted",
+    "phase": "attack",
+    "status": "waiting_approval",
+    "scope": "in_scope",
+    "stop_requested": false,
+    "stop_reason": null,
+    "started_at": "2026-12-13T09:02:10Z",
+    "ended_at": null,
+    "stats": { "intents_total": 7, "intents_completed": 4, "assets": 3, "findings": 1 },
+    "active": true,
+    "plan": {
+      "subgoals": [
+        { "id": "SG-1", "label": "Confirm the web service and map endpoints", "status": "done", "rationale": "" },
+        { "id": "SG-2", "label": "Probe for an exploitable path", "status": "active", "rationale": "git metadata exposed" },
+        { "id": "SG-3", "label": "Validate impact", "status": "pending", "rationale": "" }
+      ],
+      "current": "SG-2",
+      "version": 3
+    },
+    "pending_approvals": 2,
+    "approval_policy": {
+      "assisted": "all",
+      "semi_auto_gated_risks": ["intrusive", "destructive"],
+      "auto_gated_risks": ["intrusive", "destructive"]
+    },
+    "graph_counts": { "nodes": 11, "edges": 13 },
+    "last_event_id": 42
+  },
+
+  "GET /api/tasks/{id}/events?after=38": {
+    "events": [
+      { "id": 39, "ts": "2026-12-13T09:07:01Z", "level": "info", "event": "intent.completed",
+        "message": "http probe of /.git/ returned 200", "intent_id": "I-0006", "context": {} },
+      { "id": 40, "ts": "2026-12-13T09:07:02Z", "level": "info", "event": "intent.proposed",
+        "message": "fetch /.git/config", "intent_id": "I-0007", "context": {} },
+      { "id": 41, "ts": "2026-12-13T09:07:02Z", "level": "warning", "event": "intent.pending_approval",
+        "message": "awaiting approval: active_noisy", "intent_id": "I-0007", "context": {} },
+      { "id": 42, "ts": "2026-12-13T09:07:02Z", "level": "warning", "event": "intent.pending_approval",
+        "message": "awaiting approval: active_noisy", "intent_id": "I-0008", "context": {} }
+    ],
+    "cursor": 42
+  },
+
+  "GET /api/tasks/{id}/graph": {
+    "nodes": [
+      { "id": "goal:OT-20261213-01", "kind": "goal", "ref_id": null, "label": "foothold on the web service", "state": "active", "payload": {} },
+      { "id": "asset:endpoint:http://10.10.11.42/", "kind": "asset", "ref_id": "AS-01", "label": "http endpoint /", "state": "", "payload": { "status": 200 } },
+      { "id": "intent:I-0006", "kind": "intent", "ref_id": "I-0006", "label": "http_probe /.git/", "state": "completed", "payload": {} },
+      { "id": "finding:F-01", "kind": "finding", "ref_id": "F-01", "label": "Exposed .git directory", "state": "open", "payload": { "severity": "high", "confidence": "medium" } },
+      { "id": "intent:I-0007", "kind": "intent", "ref_id": "I-0007", "label": "http_fetch /.git/config", "state": "pending_approval", "payload": {} }
+    ],
+    "edges": [
+      { "src": "goal:OT-20261213-01", "dst": "intent:I-0006", "relation": "plans", "meta": {} },
+      { "src": "intent:I-0006", "dst": "asset:endpoint:http://10.10.11.42/", "relation": "produces", "meta": {} },
+      { "src": "intent:I-0006", "dst": "finding:F-01", "relation": "produces", "meta": {} },
+      { "src": "intent:I-0007", "dst": "asset:endpoint:http://10.10.11.42/", "relation": "anchors", "meta": {} }
+    ]
+  },
+
+  "GET /api/tasks/{id}/approvals": {
+    "groups": [
+      {
+        "type": "http_fetch",
+        "risk": "active_noisy",
+        "steps_to_approve": 2,
+        "groupable": true,
+        "count": 2,
+        "members": [
+          { "intent_id": "I-0007", "target": "http://10.10.11.42/.git/config", "scope": "in_scope",
+            "confidence": "medium", "rationale": "git config may reveal remotes and paths",
+            "payload": { "method": "GET", "path": "/.git/config" } },
+          { "intent_id": "I-0008", "target": "http://10.10.11.42/.git/HEAD", "scope": "in_scope",
+            "confidence": "medium", "rationale": "confirm the repo layout",
+            "payload": { "method": "GET", "path": "/.git/HEAD" } }
+        ]
+      }
+    ],
+    "pending_total": 2,
+    "scope": "in_scope"
+  },
+
+  "GET /api/tasks/{id}/decisions": {
+    "decisions": [
+      { "intent_id": "I-0005", "decision": "approved", "decided_by": "operator",
+        "decided_at": "2026-12-13T09:05:40Z", "note": null,
+        "type": "http_probe", "risk": "active_safe", "target": "http://10.10.11.42/.git/" },
+      { "intent_id": "I-0004", "decision": "denied", "decided_by": "operator",
+        "decided_at": "2026-12-13T09:04:12Z", "note": "out of time budget",
+        "type": "dir_bruteforce", "risk": "active_noisy", "target": "http://10.10.11.42/" }
+    ]
+  },
+
+  "POST /api/tasks (request)": { "engagement": "htb-labs", "target": "10.10.11.42", "goal": "find and confirm a foothold on the web service", "objective": "web", "mode": "assisted" },
+  "POST /api/tasks (response)": { "task_id": "OT-20261213-01", "status": "running", "mode": "assisted" },
+
+  "POST /api/tasks/{id}/decide (request)": { "intent_ids": ["I-0007", "I-0008"], "decision": "approved", "note": null },
+  "POST /api/tasks/{id}/decide (response)": { "task_id": "OT-20261213-01", "decided": 2, "decision": "approved", "resumed": true },
+
+  "POST /api/tasks/{id}/stop (response, running)": { "task_id": "OT-20261213-01", "stop_requested": true, "reason": "enough for now", "status": "stopping" },
+  "POST /api/tasks/{id}/stop (response, parked)": { "task_id": "OT-20261213-01", "stop_requested": true, "reason": "enough for now", "status": "stopped" }
+}

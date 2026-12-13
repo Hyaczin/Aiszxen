@@ -200,16 +200,26 @@ def test_live_state_and_events_and_graph(app):
     assert "nodes" in live.graph(task.id) and "edges" in live.graph(task.id)
 
 
-def test_live_stop_sets_flag_and_rejects_terminal(app):
+def test_live_stop_finalises_parked_task_and_rejects_terminal(app):
     live = LiveService(app)
-    store, task = _make_task(app)
+    store, task = _make_task(app)  # 'created', not running in this server
     res = live.stop(task.id, "done for now", "tester")
-    assert res["stop_requested"] is True and res["status"] == "stopping"
-    assert store.stop_requested(task.id) is True
-    # a terminal task cannot be stopped
-    store.update_task(task.id, status="completed")
+    # parked (no live loop to observe the flag) -> finalised to stopped here, not left "stopping"
+    assert res["stop_requested"] is True and res["status"] == "stopped"
+    assert store.get_task(task.id).status == "stopped"
+    # already terminal -> cannot be stopped again
     with pytest.raises(LiveConflict):
         live.stop(task.id, "", "tester")
+
+
+def test_live_stop_running_elsewhere_is_cooperative(app):
+    """A 'running' task may have a loop in another process; don't finalise it, just set the flag."""
+    live = LiveService(app)
+    store, task = _make_task(app)
+    store.update_task(task.id, status="running")
+    res = live.stop(task.id, "", "tester")
+    assert res["status"] == "stopping" and store.stop_requested(task.id) is True
+    assert store.get_task(task.id).status == "running"  # left for its own loop to wind down
 
 
 def test_live_unknown_task_raises(app):
@@ -224,7 +234,7 @@ def test_live_approvals_empty_is_readonly_view(app):
     appr = live.approvals(task.id)
     assert appr["pending_total"] == 0
     assert appr["groups"] == []
-    assert "not wired" in appr["note"]
+    assert appr["scope"] in ("in_scope", "out_of_scope", "undecided")
 
 
 # -- live phase (execution: start / resume / decide) ------------------------
@@ -300,6 +310,36 @@ def test_decide_group_caps(app):
     noisy = _add_pending(store, task.id, "active_noisy", "ftp://x")
     with pytest.raises(LiveConflict):
         live.decide(task.id, [i1.id, noisy.id], "approved", "tester")
+
+
+def test_decide_group_requires_identical_payload(app):
+    """Safety (#7): a group must share the TRUE payload, not just type + risk + cap."""
+    live = LiveService(app, runs=_fake_runs(app))
+    store, task = _make_task(app)
+    same_a = _add_pending(store, task.id, "active_noisy", "http://h/a", payload={"path": "/a"})
+    same_b = _add_pending(store, task.id, "active_noisy", "http://h/b", payload={"path": "/a"})
+    diff = _add_pending(store, task.id, "active_noisy", "http://h/c", payload={"path": "/other"})
+    # identical payload -> allowed
+    res = live.decide(task.id, [same_a.id, same_b.id], "denied", "tester")
+    assert res["decided"] == 2
+    # differing payload -> refused, and nothing recorded for the odd one
+    with pytest.raises(LiveConflict):
+        live.decide(task.id, [same_a.id, diff.id], "approved", "tester")
+
+
+def test_approvals_members_carry_scope_and_decisions_are_recorded(app):
+    """#8 each pending member carries the task scope; #9 decisions are retrievable for recovery."""
+    live = LiveService(app, runs=_fake_runs(app))
+    store, task = _make_task(app)
+    intent = _add_pending(store, task.id, "active_noisy", "ftp://10.129.73.247")
+    appr = live.approvals(task.id)
+    member = appr["groups"][0]["members"][0]
+    assert member["scope"] in ("in_scope", "out_of_scope", "undecided")
+    live.decide(task.id, [intent.id], "denied", "tester", note="not in scope")
+    rec = live.decisions(task.id)["decisions"]
+    assert len(rec) == 1
+    assert rec[0]["intent_id"] == intent.id and rec[0]["decision"] == "denied"
+    assert rec[0]["decided_by"] == "tester" and rec[0]["note"] == "not in scope"
 
 
 def test_resume_guards_terminal(app):
@@ -392,7 +432,8 @@ def test_http_live_tasks_and_stop(app):
         assert status == 200 and body["tasks"][0]["task_id"] == task.id
         status, body = _serve_one(httpd, f"{base}/api/tasks/{task.id}/stop",
                                   method="POST", body=b'{"reason": "enough"}')
-        assert status == 200 and body["stop_requested"] is True and body["status"] == "stopping"
+        # 'created' task is parked (no live loop here), so stop finalises it to stopped
+        assert status == 200 and body["stop_requested"] is True and body["status"] == "stopped"
     finally:
         httpd.server_close()
     assert _store.stop_requested(task.id) is True

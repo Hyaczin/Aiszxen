@@ -14,12 +14,16 @@ Routes (see ``dashboard/contract/API-CONTRACT.md``):
     GET  /api/tasks/{id}                          live: task state
     GET  /api/tasks/{id}/events[?after=&limit=]   live: event log (cursor-polled)
     GET  /api/tasks/{id}/graph                     live: exploration graph
-    GET  /api/tasks/{id}/approvals                 live: pending approvals (read-only, grouped)
-    POST /api/tasks/{id}/stop                       live: request a cooperative stop
+    GET  /api/tasks/{id}/approvals                 live: pending approvals (grouped)
+    GET  /api/tasks/{id}/decisions                 live: recorded decisions (crash recovery)
+    POST /api/tasks                                 live: create + start a run
+    POST /api/tasks/{id}/resume                     live: resume a parked run
+    POST /api/tasks/{id}/decide                     live: approve/deny pending intents
+    POST /api/tasks/{id}/stop                       live: stop (cooperative, or finalise if parked)
     GET /  (+ static assets)  -> the built frontend in <dir>, if present; else a JSON hint.
 
-Deciding approvals and starting/resuming runs are intentionally absent (they execute intrusive
-actions and depend on the approval-UX sign-off). Live updates use short-polling, not SSE.
+These run intrusive actions through the engine's own approval gate. Live updates use short-polling,
+not SSE.
 """
 
 from __future__ import annotations
@@ -55,6 +59,8 @@ def _live_routes(live: LiveService) -> list[tuple[re.Pattern, Callable[..., dict
          lambda m, q: live.graph(_dec(m["task"]))),
         (re.compile(rf"^/api/tasks/{_TASK}/approvals$"),
          lambda m, q: live.approvals(_dec(m["task"]))),
+        (re.compile(rf"^/api/tasks/{_TASK}/decisions$"),
+         lambda m, q: live.decisions(_dec(m["task"]))),
         (re.compile(rf"^/api/tasks/{_TASK}$"),
          lambda m, q: live.state(_dec(m["task"]))),
         (re.compile(r"^/api/tasks$"),

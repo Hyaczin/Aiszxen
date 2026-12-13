@@ -230,52 +230,98 @@ G15–G19 (found during the read-only frontend build) are **fixed** in the contr
   definition everywhere; failed-only / still-running targets are not checked. The engine stores run
   status uppercase (`COMPLETED`); the server lower-cases it in `last_run.status`.
 
-## Live phase — read model + Stop (implemented; polling, not SSE)
+## Live phase (implemented; polling, not SSE)
 
-Watch and stop a run; approving/deciding and starting a run are **not** here yet. Clients poll
-`/events` with a cursor; there is no SSE. All text/payloads are redacted.
+Watch, decide approvals, and stop a run. Clients poll `/events` with a cursor; there is no SSE. All
+text/payloads are redacted. A full worked example of every live shape is in **`./sample/live.sample.json`**.
 
-- `GET /api/tasks[?engagement=&target=]` → `{ "tasks": [ { task_id, target, goal, objective, mode,
-  phase, status, stop_requested, stop_reason, started_at, ended_at, stats, active } ] }`.
-  `status`: `created | running | waiting_approval | stopped | completed | failed | budget_exhausted`.
-- `GET /api/tasks/{id}` → the summary above plus `plan`, `pending_approvals` (count),
-  `graph_counts` `{nodes, edges}`, and `last_event_id` (poll cursor).
-- `GET /api/tasks/{id}/events?after=<id>&limit=<=500` → `{ "events": [ { id, ts, level, event,
-  message, intent_id, context } ], "cursor": <id> }`. Poll with `after = last cursor`.
-- `GET /api/tasks/{id}/graph` → `{ "nodes": [...], "edges": [...] }` (the exploration graph).
-- `GET /api/tasks/{id}/approvals` → **read-only** grouped view: `{ "groups": [ { type, risk,
-  steps_to_approve, groupable, count, members:[{intent_id, target, confidence, rationale, payload}] } ],
-  "pending_total", "note" }`. Groups split at the risk cap (passive/active_safe ≤20, active_noisy ≤10;
-  intrusive/destructive/unknown never grouped) and are computed on the true payload.
-  - **Replaced / expired requests (G-live):** `/approvals` is the authoritative set of what is
-    currently awaiting a decision. Each `intent_id` is immutable; if an action changes, the engine
-    supersedes the old intent (it leaves `pending`) and issues a NEW intent with a NEW id. The client
-    MUST reconcile its cards against each poll of `/approvals`: an `intent_id` it was showing that is
-    no longer present was superseded or already decided — retire that card, don't carry a stale one.
-    `decide` independently refuses any id not currently awaiting a decision (409), so a stale approval
-    can never take effect even if the client races. (There is no separate "revealed/continue" audit
-    event in this phase: approval payloads are already masked text, not withheld content — withheld
-    raw content and its audited reveal/continue belong to phase 1b.)
-- `POST /api/tasks/{id}/stop` body `{ "reason"?: string }` → `{ task_id, stop_requested: true,
-  reason, status: "stopping" }`. 404 unknown task; **409** if the task is already terminal.
+### Enum vocabularies (exact)
+- **task.status**: `created | running | waiting_approval | stopped | completed | failed | budget_exhausted`.
+  Terminal: `stopped`, `completed`, `failed`, `budget_exhausted`. `active` (a boolean in the summary) is
+  true for `created | running | waiting_approval`.
+- **task.phase**: `recon | enum | attack | validation | post | reporting`.
+- **mode**: `assisted | semi_auto | auto`.
+- **objective**: `full | web | credentials | ad | custom`.
+- **risk** (low→high): `passive | active_safe | active_noisy | intrusive | destructive`.
+- **confidence**: `low | medium | high`.
+- **scope** (tri-state, same as read phase): `in_scope | out_of_scope | undecided`.
+- **intent state** (internal; you mostly see it via events): `proposed | pending_approval | approved |
+  running | completed | failed | denied | cancelled | superseded`.
+- **graph node.kind**: `goal | asset | intent | fact | finding`. **edge.relation**: `plans | anchors |
+  requires | produces | supports | contradicts`. `node.state` is a free-form lifecycle string (may be
+  `""`, an intent/asset state, or `approved`/`denied` on an intent node).
+- **event.level**: `info | warning`. **event.event** names: `task.created`, `task.stop_requested`,
+  `intent.proposed`, `intent.pending_approval`, `intent.approved`, `intent.running`, `intent.completed`,
+  `intent.failed`, `intent.denied`, `intent.cancelled`, `intent.superseded`, `intent.attempt`,
+  `intent.preconditions`, `approval.approved`, `approval.denied`. So an intent is **proposed** by
+  `intent.proposed`, **started** by `intent.running`, **finished** by `intent.completed`, **failed** by
+  `intent.failed`, **approved**/**denied** by `intent.approved`/`intent.denied` (and `approval.*`, whose
+  `context` carries `{actor, note}`). Unknown future event/level values pass through as received.
 
-### Execution (implemented — these run intrusive actions)
+### Read model
+- `GET /api/tasks[?engagement=&target=]` → `{ "tasks": [ <summary> ] }`. **summary** = `{ task_id,
+  target, goal, objective, mode, phase, status, scope, stop_requested, stop_reason, started_at,
+  ended_at, stats, active }`. `scope` is the task's engagement-target scope; every pending action
+  inherits it. `stats` is a free-form object of engine counters (treat keys as optional).
+- `GET /api/tasks/{id}` → the summary **plus** `plan`, `pending_approvals` (count), `approval_policy`,
+  `graph_counts` `{nodes, edges}`, `last_event_id` (poll cursor).
+  - **plan** = `{ subgoals: [ { id, label, status, rationale } ], current: <id|null>, version: <int> }`;
+    subgoal `status`: `pending | active | done | abandoned`.
+  - **approval_policy** = `{ assisted: "all"|"none", semi_auto_gated_risks: [risk], auto_gated_risks:
+    [risk] }` — what still needs asking per mode (frontend Q4). Rule: `assisted` gates everything when
+    `"all"`; under `semi_auto` the risks in `semi_auto_gated_risks` stay gated (others auto-run); under
+    `auto` the risks in `auto_gated_risks` stay gated. In practice intrusive/destructive always surface
+    for approval (other `allow_*` config independently permits a type at all).
+- `GET /api/tasks/{id}/events?after=<id>&limit=<=500` → `{ "events": [ { id, ts, level, event, message,
+  intent_id, context } ], "cursor": <id> }`. `id` is a monotonic integer; poll with `after = cursor`.
+  `intent_id` may be null; `context` is a small object (e.g. `{actor, note}` on `approval.*`).
+- `GET /api/tasks/{id}/graph` → `{ "nodes": [ { id, kind, ref_id, label, state, payload } ], "edges":
+  [ { src, dst, relation, meta } ] }`. An intent node's `ref_id` is the `intent_id`; node `id` is like
+  `intent:<id>`, `asset:<kind>:<key>`, `goal:<task_id>`. Edges reference node `id`s.
+- `GET /api/tasks/{id}/approvals` → grouped view: `{ "groups": [ { type, risk, steps_to_approve,
+  groupable, count, members:[{ intent_id, target, scope, confidence, rationale, payload }] } ],
+  "pending_total", "scope" }`.
+  - `payload` is an **object** (typed action parameters), not a string. `target` is a free string
+    identifying the action's target — it may be a canonical engagement target, a `host:port`, or a URL.
+    Each member also carries `scope` (the task's tri-state) so you can refuse Approve on anything not
+    `in_scope` without re-deriving scope (frontend Q8).
+  - Groups split at the risk cap (passive/active_safe ≤20, active_noisy ≤10; intrusive/destructive/
+    unknown never grouped). **One `groups[]` entry guarantees the SAME true payload for every member**
+    (grouping key = type + risk + payload), and `decide` re-checks that exact guarantee (Q7).
+  - **Replaced / expired requests:** `/approvals` is the authoritative set awaiting a decision. Each
+    `intent_id` is immutable; a changed action supersedes the old intent (it leaves pending) and issues
+    a NEW id. Reconcile cards against each poll — an id no longer present was superseded or decided;
+    retire that card. `decide` refuses any non-pending id (409), so a stale approval can never take
+    effect. (No reveal/continue audit this phase: payloads are masked text, not withheld content;
+    withheld raw content and its audited reveal belong to phase 1b.)
+- `GET /api/tasks/{id}/decisions` → `{ "decisions": [ { intent_id, decision, decided_by, decided_at,
+  note, type, risk, target } ] }`, oldest-recorded first. After a lost reply, look an `intent_id` up
+  here to see what was recorded and by whom (frontend Q9), then reconcile — don't re-decide.
+
+### Execution (these run intrusive actions through the engine's approval gate)
 
 The engine stays in charge: a run executes in the background with the approval gate on. Auto-run tier
-is chosen per job by `mode` and is still bounded by the engagement's config ceiling (never intrusive/
-destructive automatically). Human-tier intents park at `waiting_approval`; the operator decides, then
-the run resumes to execute the approved ones.
+is chosen per job by `mode` (see `approval_policy`); intrusive/destructive never run automatically.
+Human-tier intents park at `waiting_approval`; the operator decides, then the run resumes.
 
 - `POST /api/tasks` body `{ engagement, target, goal, objective?, mode? }` → `{ task_id, status:
-  "running", mode }`. `mode`: `assisted` (default — every action gated), `semi_auto`, `auto`.
-  **409** on scope/validity/authorisation refusal (not a crash).
+  "running", mode }`. `goal` is **free text** (operator's objective in words); `objective` is the
+  enum above (default `web`) selecting the engine's playbook; `mode` default `assisted`.
+  **409** on scope/validity/authorisation refusal (e.g. missing authorisation reference) — not a crash.
 - `POST /api/tasks/{id}/resume` → `{ task_id, status: "running" }`. 404 unknown; 409 if terminal,
   stopping, or already running.
 - `POST /api/tasks/{id}/decide` body `{ intent_ids: [...], decision: "approved"|"denied", note? }` →
-  `{ task_id, decided, decision, resumed }`. A single id or a group; a group must share one type and
-  one risk, must be a groupable risk, and must be within its cap. **409** while the task is stopping,
-  while a run is in progress, or if an id is not awaiting a decision. On approve, the run resumes to
-  execute. Decisions are recorded with the operator identity and audited.
+  `{ task_id, decided: <int count>, decision, resumed: <bool> }`. A single id or a group; a group must
+  share one type, one risk AND one payload, be a groupable risk, and be within its cap. **All-or-
+  nothing**: every id is validated before any is recorded, so a group is never partly applied. **409**
+  while the task is stopping, while a run is in progress, or if an id is not awaiting a decision; **404**
+  if an id is unknown on the task. On approve the run resumes to execute. Each decision is recorded with
+  the operator identity (see `/decisions`).
+- `POST /api/tasks/{id}/stop` body `{ "reason"?: string }` → `{ task_id, stop_requested: true, reason,
+  status }`. `status` is `"stopping"` if a run loop is active (it winds down cooperatively) or
+  `"stopped"` if the task was parked at `waiting_approval`/`created` (finalised immediately: open/
+  waiting intents are cancelled). Poll the task until `status` is terminal. 404 unknown; **409** if
+  already terminal. While stopping, `decide` is refused (409) — approved-but-unstarted actions do not run.
 
 ## Explicitly NOT in this phase (will 404 / not exist yet)
 

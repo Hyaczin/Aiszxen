@@ -1,14 +1,14 @@
-"""Live-phase read model and the Stop control, over the existing offensive store.
+"""Live-phase read model, approval decisions and the Stop control, over the offensive store.
 
 The offensive subsystem already owns the mechanism: task lifecycle, a cooperative stop flag
 (``request_stop`` + the runner loop's check), the exploration graph, an event log, and a
-pending-approval queue. This layer only *reads* that state for the dashboard and exposes **Stop**.
-
-What this layer deliberately does NOT do yet (gated on the approval-UX critic pass and a decision on
-the background executor): approve/deny intents, or start/resume a run. Those execute intrusive
-actions, so they are not wired here. ``approvals`` is a read-only, grouped, redacted view.
+pending-approval queue. This layer reads that state for the dashboard and drives the operator's
+controls: start/resume a run (the runner executes with the approval gate on), decide pending
+approvals under the accepted risk mapping, and Stop.
 
 Everything served is passed through the secret redactor; raw tool paths and secrets never leave.
+Grouping identity is computed on the TRUE payload, never on redacted text, and a grouped decide
+re-checks that the whole group shares one type, one risk AND one payload before recording anything.
 """
 
 from __future__ import annotations
@@ -19,8 +19,12 @@ from typing import Any
 
 from aiszx.app import AppContext
 from aiszx.core.errors import AiszxError
+from aiszx.core.timeutil import iso
 from aiszx.dashboard.runmanager import RunManager
-from aiszx.offensive.models import ACTIVE_TASK_STATES, PENDING_APPROVAL, TERMINAL_TASK_STATES
+from aiszx.dashboard.service import scope_state
+from aiszx.offensive.models import (
+    ACTIVE_TASK_STATES, CREATED, PENDING_APPROVAL, STOPPED, TERMINAL_TASK_STATES, WAITING_APPROVAL,
+)
 from aiszx.offensive.runner import OffensiveRunner
 from aiszx.offensive.store import OffensiveStore
 from aiszx.reporting.redact import Redactor
@@ -81,10 +85,34 @@ class LiveService:
         t = self.app.targets().find(eng, target)
         return t.id if t else None
 
-    @staticmethod
-    def _task_summary(task) -> dict[str, Any]:
+    def _task_scope(self, task) -> str:
+        """Scope tri-state of the engagement target the run is bound to. create_task already enforced
+        in-scope + authorisation, so this is normally in_scope; it turns out_of_scope/undecided only if
+        the engagement's scope changed since. Every pending action under the task inherits it."""
+        engs = {e.id: e for e in self.app.engagements().list(include_archived=True)}
+        eng = engs.get(task.engagement_id)
+        if eng is None:
+            return "undecided"
+        tm = self.app.targets()
+        target = next((t for t in tm.list(eng, include_archived=True) if t.id == task.target_id), None)
+        if target is None:
+            return "undecided"
+        return scope_state(tm, target)
+
+    def _approval_policy(self) -> dict[str, Any]:
+        """What runs without asking, read from config so the UI can show it (frontend Q4). The rule
+        (see validator.approval_required): assisted -> all gated when 'all'; semi_auto -> risks in
+        semi_auto_risks stay gated (others auto); auto -> risks in auto_risks stay gated. Other
+        allow_* config flags independently decide whether an intent type is permitted at all, and the
+        caps mean intrusive/destructive always surface for approval in practice."""
+        off = self.app.config.offensive
+        return {"assisted": off.approval_assisted,
+                "semi_auto_gated_risks": list(off.approval_semi_auto_risks),
+                "auto_gated_risks": list(off.approval_auto_risks)}
+
+    def _task_summary(self, task) -> dict[str, Any]:
         return {"task_id": task.id, "target": task.target_name, "goal": task.goal, "objective": task.objective,
-                "mode": task.mode, "phase": task.phase, "status": task.status,
+                "mode": task.mode, "phase": task.phase, "status": task.status, "scope": self._task_scope(task),
                 "stop_requested": task.stop_requested, "stop_reason": task.stop_reason,
                 "started_at": task.started_at, "ended_at": task.ended_at, "stats": task.stats,
                 "active": task.status in ACTIVE_TASK_STATES}
@@ -109,6 +137,7 @@ class LiveService:
                 **self._task_summary(task),
                 "plan": task.plan.to_dict(),
                 "pending_approvals": len(pending),
+                "approval_policy": self._approval_policy(),
                 "graph_counts": {"nodes": len(graph["nodes"]), "edges": len(graph["edges"])},
                 "last_event_id": (last_event["m"] if last_event else None) or 0,
             }
@@ -141,10 +170,12 @@ class LiveService:
             return {"nodes": nodes, "edges": edges}
 
     def approvals(self, task_id: str) -> dict[str, Any]:
-        """Read-only, grouped, redacted view of pending approvals. Deciding is not wired here."""
+        """Grouped, redacted view of pending approvals. Every member carries the task's scope tri-state
+        so the client can refuse Approve on anything not in_scope without re-deriving scope itself."""
         with self._lock:
             store = self._store
-            self._task_or_404(store, task_id)
+            task = self._task_or_404(store, task_id)
+            scope = self._task_scope(task)
             pending = store.pending_approvals(task_id)
             groups: dict[tuple, list] = {}
             for i in pending:
@@ -161,12 +192,27 @@ class LiveService:
                         "type": itype, "risk": risk, "steps_to_approve": _steps(risk),
                         "groupable": cap > 1, "count": len(chunk),
                         "members": [{"intent_id": m.id, "target": self._redactor.text(m.target),
+                                     "scope": scope,
                                      "confidence": m.confidence, "rationale": self._redactor.text(m.rationale or ""),
                                      "payload": self._r(m.payload)} for m in chunk],
                     })
             out.sort(key=lambda g: (-_steps(g["risk"]), g["type"]))
-            return {"groups": out, "pending_total": len(pending),
-                    "note": "Read-only in this phase. Approving/denying and running are not wired yet."}
+            return {"groups": out, "pending_total": len(pending), "scope": scope}
+
+    def decisions(self, task_id: str) -> dict[str, Any]:
+        """Recorded decisions for this task, newest-recorded last (frontend Q9): after a lost reply the
+        client looks up an intent_id here to see what was recorded and by whom — decide is idempotent-safe
+        (a decided id is refused, 409), so this is how the client reconciles without re-deciding."""
+        with self._lock:
+            store = self._store
+            self._task_or_404(store, task_id)
+            rows = store.approvals(task_id)
+            items = [{"intent_id": r["intent_id"], "decision": r["decision"],
+                      "decided_by": r["decided_by"], "decided_at": r["decided_at"],
+                      "note": self._redactor.text(r["note"] or "") or None,
+                      "type": r["type"], "risk": r["risk"],
+                      "target": self._redactor.text(r["target"] or "")} for r in rows]
+            return {"decisions": items}
 
     def stop(self, task_id: str, reason: str, actor: str) -> dict[str, Any]:
         with self._lock:
@@ -174,10 +220,19 @@ class LiveService:
             task = self._task_or_404(store, task_id)
             if task.status in TERMINAL_TASK_STATES:
                 raise LiveConflict(f"task {task_id} is already {task.status}")
-            store.request_stop(task_id, reason or f"stop requested via dashboard by {actor}")
-            return {"task_id": task_id, "stop_requested": True,
-                    "reason": reason or f"stop requested via dashboard by {actor}",
-                    "status": "stopping"}
+            reason = reason or f"stop requested via dashboard by {actor}"
+            store.request_stop(task_id, reason)
+            # A running task observes the flag in its loop and winds down (cooperative stop). A task
+            # parked at waiting_approval (or never started) has NO live loop to observe the flag, so
+            # finalise it here: cancel the open/waiting intents and mark it stopped. Only finalise when
+            # this server is not the one running it and the status shows it is genuinely parked — a
+            # 'running' status may belong to a loop in another process, which must wind itself down.
+            parked = task.status in (CREATED, WAITING_APPROVAL) and not self._runs.is_running(task_id)
+            if parked:
+                store.cancel_open(task_id)
+                store.update_task(task_id, status=STOPPED, ended_at=iso())
+                return {"task_id": task_id, "stop_requested": True, "reason": reason, "status": STOPPED}
+            return {"task_id": task_id, "stop_requested": True, "reason": reason, "status": "stopping"}
 
     # -- execution (gated: these run intrusive actions) ---------------------
     def start(self, engagement: str, target: str, *, goal: str, objective: str = "web",
@@ -234,8 +289,13 @@ class LiveService:
             if len(intents) > 1:  # a group: enforce the accepted caps on the true values
                 types = {i.type for i in intents}
                 risks = {i.risk for i in intents}
-                if len(types) != 1 or len(risks) != 1:
-                    raise LiveConflict("a group must share one type and one risk level")
+                # The same guarantee /approvals makes when it forms a group: one type, one risk AND one
+                # true payload. Re-checked here (the enforcement boundary) so a client cannot bundle
+                # differing actions under a single confirmation — grouping is on the real values, never
+                # the redacted display text.
+                payloads = {json.dumps(i.payload, sort_keys=True, default=str) for i in intents}
+                if len(types) != 1 or len(risks) != 1 or len(payloads) != 1:
+                    raise LiveConflict("a group must share one type, one risk level and one payload")
                 risk = next(iter(risks))
                 if _cap(risk) <= 1:
                     raise LiveConflict(f"{risk} actions are never grouped")

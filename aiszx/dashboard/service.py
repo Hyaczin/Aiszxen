@@ -28,6 +28,21 @@ def _zero_sev() -> dict[str, int]:
     return dict(_ZERO_SEV)
 
 
+def scope_state(tm, target) -> str:
+    """Scope tri-state the contract requires: in_scope / out_of_scope / undecided.
+    Shared by the read API and the live API so one definition serves both."""
+    try:
+        decision = tm.decide(target)
+    except Exception:
+        return "undecided"
+    if decision is None:
+        return "undecided"
+    if not target.current_addresses and target.kind == "hostname":
+        # an unresolved hostname has no address to decide on
+        return "undecided"
+    return "in_scope" if decision.in_scope else "out_of_scope"
+
+
 class DashboardService:
     """Read-only views over the engine. One instance per server; DB access is serialised."""
 
@@ -53,17 +68,7 @@ class DashboardService:
         return t
 
     def _scope_state(self, tm, target) -> str:
-        """Tri-state the contract requires: in_scope / out_of_scope / undecided."""
-        try:
-            decision = tm.decide(target)
-        except Exception:
-            return "undecided"
-        if decision is None:
-            return "undecided"
-        if not target.current_addresses and target.kind == "hostname":
-            # an unresolved hostname has no address to decide on
-            return "undecided"
-        return "in_scope" if decision.in_scope else "out_of_scope"
+        return scope_state(tm, target)
 
     def _open_severity_counts(self) -> dict[str, dict[str, int]]:
         """target_id -> {severity: count} for open, non-false-positive findings."""
