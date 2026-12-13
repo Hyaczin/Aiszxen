@@ -37,6 +37,7 @@ not SSE.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import urllib.parse
@@ -99,6 +100,34 @@ def _routes(svc: DashboardService) -> list[tuple[re.Pattern, Callable[..., dict[
 
 def _dec(s: str) -> str:
     return urllib.parse.unquote(s)
+
+
+def _is_ip_or_localhost(hostname: str) -> bool:
+    """True for an IP literal or 'localhost'. A DNS-rebinding attack needs a DOMAIN that resolves to
+    loopback, so rejecting any domain name (while allowing IP literals) defeats it without blocking
+    legitimate direct access by IP (loopback or LAN)."""
+    if hostname == "localhost":
+        return True
+    try:
+        ipaddress.ip_address(hostname)
+        return True
+    except ValueError:
+        return False
+
+
+def _origin_is_self(origin: str, port: int) -> bool:
+    """True when an Origin header names this same server (IP/localhost host on our bound port). Used to
+    refuse cross-site (CSRF) writes in production; a page on a domain, or a different port, fails."""
+    try:
+        u = urllib.parse.urlparse(origin)
+    except ValueError:
+        return False
+    if u.scheme not in ("http", "https"):
+        return False
+    if not _is_ip_or_localhost(u.hostname or ""):
+        return False
+    oport = u.port if u.port is not None else (443 if u.scheme == "https" else 80)
+    return oport == port
 
 
 def _manage_routes(manage: ManageService) -> list[tuple[re.Pattern, Callable[..., dict[str, Any]]]]:
@@ -180,6 +209,38 @@ def make_handler(svc: DashboardService, live: LiveService, manage: ManageService
         def log_message(self, fmt: str, *args: Any) -> None:  # keep the console quiet
             pass
 
+        def _guard_request(self) -> bool:
+            """Refuse DNS-rebinding and cross-site requests before any routing. Applies to reads and
+            writes. On refusal it answers and closes the connection (the body is left undrained, so the
+            socket must not be reused). Returns True when the request may proceed."""
+            host = (self.headers.get("Host") or "")
+            hostname = host.rsplit(":", 1)[0].strip().strip("[]") if host else ""
+            if not _is_ip_or_localhost(hostname):
+                self.close_connection = True
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden", "detail": "Host not allowed"})
+                return False
+            # Cross-origin (CSRF) is refused in production. With --dev-cors the operator has opted into
+            # permissiveness for the Vite proxy (which keeps the dev Origin while rewriting Host).
+            if not dev_cors:
+                origin = (self.headers.get("Origin") or "").strip()
+                if origin and not _origin_is_self(origin, self.server.server_address[1]):
+                    self.close_connection = True
+                    self._send_json(HTTPStatus.FORBIDDEN,
+                                    {"error": "forbidden", "detail": "cross-origin request refused"})
+                    return False
+            if self.command == "POST":
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    length = 0
+                ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                if length > 0 and ctype != "application/json":
+                    self.close_connection = True
+                    self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                                    {"error": "unsupported_media_type", "detail": "body must be application/json"})
+                    return False
+            return True
+
         def do_OPTIONS(self) -> None:  # noqa: N802
             self.send_response(HTTPStatus.NO_CONTENT)
             self._cors()
@@ -190,6 +251,8 @@ def make_handler(svc: DashboardService, live: LiveService, manage: ManageService
 
         # -- routing --------------------------------------------------------
         def do_GET(self) -> None:  # noqa: N802
+            if not self._guard_request():
+                return
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
             if path.startswith("/api/"):
@@ -198,6 +261,8 @@ def make_handler(svc: DashboardService, live: LiveService, manage: ManageService
                 self._handle_static(path)
 
         def do_POST(self) -> None:  # noqa: N802
+            if not self._guard_request():
+                return
             path = urllib.parse.urlparse(self.path).path
             body = self._read_json_body()
             for pattern, handler in post_routes:

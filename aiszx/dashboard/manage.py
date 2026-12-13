@@ -11,6 +11,7 @@ Engine validation errors (duplicate slug, out-of-scope, archived, bad target) su
 
 from __future__ import annotations
 
+import ipaddress
 import threading
 from typing import Any
 
@@ -53,15 +54,21 @@ class ManageService:
                     "validity": eng.validity(), "created": True}
 
     def update_engagement(self, slug: str, body: dict[str, Any]) -> dict[str, Any]:
-        clear = tuple(c for c in (body.get("clear") or []) if c in ("valid_from", "valid_until", "max_safety"))
+        # To BLANK a field, name it in `clear` (an empty string in the field itself is treated as
+        # "absent / leave unchanged", so "" can never silently no-op). The engine's own `clear` covers
+        # dates and the safety ceiling; authorisation_ref/description are blanked by sending "".
+        requested_clear = set(body.get("clear") or [])
+        engine_clear = tuple(c for c in requested_clear if c in ("valid_from", "valid_until", "max_safety"))
+        auth = "" if "authorisation_ref" in requested_clear else _s(body, "authorisation_ref")
+        desc = "" if "description" in requested_clear else _s(body, "description")
         with self._lock:
             self._eng(slug)  # unknown slug -> 404 before we attempt the write
             try:
                 eng = self.app.engagements().update(
-                    slug, name=_s(body, "name"), description=_s(body, "description"),
-                    authorisation_ref=_s(body, "authorisation_ref"),
+                    slug, name=_s(body, "name"), description=desc,
+                    authorisation_ref=auth,
                     valid_from=_s(body, "valid_from"), valid_until=_s(body, "valid_until"),
-                    max_safety=_s(body, "max_safety"), clear=clear)
+                    max_safety=_s(body, "max_safety"), clear=engine_clear)
             except AiszxError as exc:
                 raise LiveConflict(str(exc)) from exc
             return {"slug": eng.slug, "name": eng.name, "authorisation_ref": eng.authorisation_ref,
@@ -100,13 +107,36 @@ class ManageService:
         ip = str(body.get("ip") or "").strip()
         if not raw or not ip:
             raise LiveConflict("target and ip are required")
+        # Re-pin does NOT resolve, so the address must be a single plain IP. Reject a CIDR or hostname
+        # up front — before touching scope — so a bad value can never widen the engagement's scope.
+        try:
+            ipaddress.ip_address(ip)
+        except ValueError as exc:
+            raise LiveConflict(f"'{ip}' is not a plain IP address; re-pin takes one host address") from exc
         with self._lock:
             eng = self._eng(slug)
+            # The engine's repin requires the address to already be in scope, so the include rule must
+            # go in first; but a failed repin must not leave the scope widened. Verify the target
+            # exists first, then add the rule, then repin, and roll back a rule WE created on failure.
             try:
-                self.app.scope().add(eng, ip, INCLUDE, note="re-pin via dashboard")
+                self.app.targets().get(eng, raw)  # unknown target -> 409, nothing changed yet
+            except AiszxError as exc:
+                raise LiveConflict(str(exc)) from exc
+            added_rule = False
+            try:
+                outcome = self.app.scope().add(eng, ip, INCLUDE, note="re-pin via dashboard")
+                added_rule = bool(getattr(outcome, "created", False))
+                if added_rule:
+                    self.app.scope().write_mirror(eng)
                 t = self.app.targets().repin(eng, raw, ip)
                 self.app.scope().write_mirror(eng)
             except AiszxError as exc:
+                if added_rule:  # don't leave scope widened by a re-pin that failed afterwards
+                    try:
+                        self.app.scope().remove(eng, ip, INCLUDE)
+                        self.app.scope().write_mirror(eng)
+                    except AiszxError:
+                        pass
                 raise LiveConflict(str(exc)) from exc
             return {"engagement": eng.slug, "canonical": t.canonical, "address": ip, "repinned": True}
 

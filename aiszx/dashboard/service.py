@@ -28,6 +28,11 @@ def _zero_sev() -> dict[str, int]:
     return dict(_ZERO_SEV)
 
 
+def _rule_dict(r) -> dict[str, Any]:
+    """One scope rule as the contract's { action, type, value, note }."""
+    return {"action": r.action, "type": r.rule_type, "value": r.value, "note": r.note}
+
+
 def scope_state(tm, target) -> str:
     """Scope tri-state the contract requires: in_scope / out_of_scope / undecided.
     Shared by the read API and the live API so one definition serves both."""
@@ -206,7 +211,21 @@ class DashboardService:
                     "last_run": last_run})
                 all_runs.extend(self._runs_for_target(t.id))
             all_runs.sort(key=lambda r: (r["started_at"] or "", r["run_id"]), reverse=True)
+            # Scope rules (G27): shown here so an engagement with no active targets can still display
+            # and edit its rules — which is exactly when they are first written.
+            rules = self.app.scope().rules(eng)
+            scope_rules = {
+                "includes": [_rule_dict(r) for r in rules if r.action == "include"],
+                "excludes": [_rule_dict(r) for r in rules if r.action == "exclude"],
+            }
             return {"slug": eng.slug, "name": eng.name, "targets": tlist,
+                    # editable metadata (G28), so the edit form can show current values
+                    "description": eng.description,
+                    "authorisation_ref": eng.authorisation_ref,
+                    "valid_from": eng.valid_from, "valid_until": eng.valid_until,
+                    "validity": eng.validity(),
+                    "max_safety": eng.roe.get("max_safety"),
+                    "scope": scope_rules,
                     "coverage_summary": {"open": cov_open, "total": cov_total},
                     "recent_runs": all_runs[:10]}
 

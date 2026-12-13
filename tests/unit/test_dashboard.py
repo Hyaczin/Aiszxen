@@ -403,14 +403,17 @@ def test_start_rejects_bad_mode(app):
 
 # -- HTTP server ------------------------------------------------------------
 
-def _serve_one(httpd, url: str, *, method: str = "GET", body: bytes | None = None) -> tuple[int, dict]:
+def _serve_one(httpd, url: str, *, method: str = "GET", body: bytes | None = None,
+               headers: dict | None = None) -> tuple[int, dict]:
     """Issue one request from a client thread and let the (threaded) server handle it. The app is
     opened cross-thread and all DB access is serialised by the server's shared lock."""
     captured: dict = {}
+    hdrs: dict = {"Content-Type": "application/json"} if body is not None else {}
+    if headers is not None:
+        hdrs = dict(headers)
 
     def client():
-        req = urllib.request.Request(url, data=body, method=method,
-                                     headers={"Content-Type": "application/json"} if body is not None else {})
+        req = urllib.request.Request(url, data=body, method=method, headers=hdrs)
         try:
             with urllib.request.urlopen(req) as resp:
                 captured["status"] = resp.status
@@ -667,3 +670,100 @@ def test_http_console_endpoint(app):
         assert "cursor" in body
     finally:
         httpd.server_close()
+
+
+# -- S1: DNS-rebinding / CSRF guard -----------------------------------------
+
+def test_http_rejects_foreign_host(app):
+    httpd = serve(app, host="127.0.0.1", port=0)
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        status, body = _serve_one(httpd, f"{base}/api/engagements",
+                                  headers={"Host": "evil.example"})
+        assert status == 403 and body["error"] == "forbidden"
+    finally:
+        httpd.server_close()
+
+
+def test_http_rejects_cross_origin_post(app):
+    httpd = serve(app, host="127.0.0.1", port=0)
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        status, body = _serve_one(httpd, f"{base}/api/engagements", method="POST",
+                                  body=b'{"slug":"x"}',
+                                  headers={"Content-Type": "application/json",
+                                           "Origin": "https://evil.example"})
+        assert status == 403 and body["error"] == "forbidden"
+        # and nothing was created
+        status, ov = _serve_one(httpd, f"{base}/api/engagements")
+        assert status == 200 and {e["slug"] for e in ov["engagements"]} == {"default"}
+    finally:
+        httpd.server_close()
+
+
+def test_http_rejects_non_json_post(app):
+    httpd = serve(app, host="127.0.0.1", port=0)
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        status, body = _serve_one(httpd, f"{base}/api/engagements", method="POST",
+                                  body=b'slug=x', headers={"Content-Type": "text/plain"})
+        assert status == 415
+    finally:
+        httpd.server_close()
+
+
+def test_http_same_origin_post_is_allowed(app):
+    httpd = serve(app, host="127.0.0.1", port=0)
+    port = httpd.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    try:
+        status, body = _serve_one(httpd, f"{base}/api/engagements", method="POST",
+                                  body=b'{"slug":"acme"}',
+                                  headers={"Content-Type": "application/json",
+                                           "Origin": f"http://127.0.0.1:{port}"})
+        assert status == 200 and body["created"] is True
+    finally:
+        httpd.server_close()
+
+
+# -- S2: a failed re-pin must not widen scope -------------------------------
+
+def test_manage_repin_rejects_non_ip_without_touching_scope(manage):
+    for bad in ("198.51.100.0/24", "other.example"):
+        with pytest.raises(LiveConflict):
+            manage.repin_target("default", {"target": TARGET, "ip": bad})
+    # neither value leaked into scope
+    assert manage.check_scope("default", "198.51.100.10")["in_scope"] is False
+
+
+def test_manage_repin_unknown_target_leaves_scope_untouched(manage):
+    with pytest.raises(LiveConflict):
+        manage.repin_target("default", {"target": "192.0.2.1", "ip": "198.51.100.5"})
+    assert manage.check_scope("default", "198.51.100.5")["in_scope"] is False
+
+
+def test_manage_repin_valid_adds_scope_and_repins(manage):
+    out = manage.repin_target("default", {"target": TARGET, "ip": "203.0.113.50"})
+    assert out["repinned"] is True and out["address"] == "203.0.113.50"
+    assert manage.check_scope("default", "203.0.113.50")["in_scope"] is True
+
+
+# -- G28: blanking a field via `clear` --------------------------------------
+
+def test_manage_update_can_blank_authorisation_ref(manage, app):
+    manage.update_engagement("default", {"authorisation_ref": "LOA-7"})
+    assert app.engagements().get("default").authorisation_ref == "LOA-7"
+    manage.update_engagement("default", {"clear": ["authorisation_ref"]})
+    assert not app.engagements().get("default").authorisation_ref  # "" or None
+
+
+# -- G27/G28: engagement detail exposes scope + editable fields -------------
+
+def test_engagement_detail_exposes_scope_and_editable_fields(svc):
+    detail = svc.engagement_detail("default")
+    for key in ("description", "authorisation_ref", "valid_from", "valid_until", "validity", "max_safety"):
+        assert key in detail
+    assert detail["validity"] == "active"
+    includes = detail["scope"]["includes"]
+    assert any(r["value"] == "10.129.0.0/16" and r["action"] == "include" for r in includes)
+    assert detail["scope"]["excludes"] == []

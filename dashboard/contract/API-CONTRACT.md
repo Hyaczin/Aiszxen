@@ -81,6 +81,13 @@ Severity and risk are **different scales** — never share a visual language.
 {
   "slug": "htb-labs",
   "name": "HTB labs",
+  // editable metadata (G28) — the values the edit form shows and changes. Any may be null.
+  "description": "Hack The Box lab engagement",
+  "authorisation_ref": "LOA-2026-014",
+  "valid_from": "2026-12-01T00:00:00Z",
+  "valid_until": "2026-12-31T23:59:59Z",
+  "validity": "active",          // active | not_yet_valid | expired | archived
+  "max_safety": "active_noisy",  // null, or: passive | active_safe | active_noisy | intrusive
   "targets": [
     {
       "canonical": "10.10.11.42",
@@ -92,7 +99,14 @@ Severity and risk are **different scales** — never share a visual language.
       "last_run": { "run_id": "R-20261211-2", "command": "full", "status": "completed",
                     "ended_at": "2026-12-11T20:14:03Z" }
     }
+    // Archived targets are NOT listed here. Re-adding an archived target (POST .../targets)
+    // reactivates it — that is how the GUI "restores" one.
   ],
+  // scope rules (G27) — shown here so an engagement with no active targets can still display/edit them.
+  "scope": {
+    "includes": [ { "action": "include", "type": "cidr", "value": "10.10.11.0/24", "note": null } ],
+    "excludes": [ { "action": "exclude", "type": "ip", "value": "10.10.11.1", "note": "gateway" } ]
+  },
   // coverage_summary.total = one row per module-unit check (latest attempt across runs).
   // coverage_summary.open  = checks still open or stale (the engine's own count), NOT "issue found".
   "coverage_summary": { "open": 2, "total": 11 },
@@ -369,20 +383,28 @@ target, archived engagement, bad value). All writes serialise on the server's sh
   → `{ slug, name, authorisation_ref, validity, created: true }`. Mirrors `engagement add`. 409 on
   duplicate slug or bad date range; 409 if `slug` is blank.
 - `POST /api/engagements/{slug}` body `{ name?, description?, authorisation_ref?, valid_from?,
-  valid_until?, max_safety?, clear?: ["valid_from"|"valid_until"|"max_safety"] }` → `{ slug, name,
-  authorisation_ref, validity, max_safety, updated: true }`. Mirrors `engagement update`. The
-  **authorisation reference is set here, exactly as in the terminal** — a normal field, no extra gate;
-  the engine's own authorisation/validity checks still govern whether intrusive runs may start.
-  An omitted field is left unchanged; use `clear` to blank a date or the safety ceiling.
+  valid_until?, max_safety?, clear?: ["valid_from"|"valid_until"|"max_safety"|"authorisation_ref"|"description"] }`
+  → `{ slug, name, authorisation_ref, validity, max_safety, updated: true }`. Mirrors `engagement update`.
+  The **authorisation reference is set here, exactly as in the terminal** — a normal field, no extra
+  gate; the engine's own authorisation/validity checks still govern whether intrusive runs may start.
+  - An omitted field (or one sent as `""`/blank) is **left unchanged** — an empty string never
+    silently wipes a value. **To blank a field, name it in `clear`** (G28). `max_safety` ∈ `passive |
+    active_safe | active_noisy | intrusive`. Dates (`valid_from`, `valid_until`): `YYYY-MM-DD` (a bare
+    date = start/end of that UTC day) or full ISO-8601 (e.g. `2026-11-25T16:00:00Z`); a bad date → 409.
+    `validity` (read-only, computed) ∈ `active | not_yet_valid | expired | archived`.
 - `POST /api/engagements/{slug}/targets` body `{ target, add_to_scope?, resolve?, notes? }` →
   `{ engagement, canonical, kind, in_scope, added: true }`. Mirrors `target add`. **An out-of-scope
   target is refused with 409** unless `add_to_scope: true` (mirrors `target add --scope`, which
   includes exactly that target). `resolve` (default = engine config) controls hostname resolution.
 - `POST /api/engagements/{slug}/targets/archive` body `{ target }` → `{ engagement, canonical,
-  archived: true, changed }`. Mirrors `target remove` (archive, reversible). Purge (irreversible) is
-  **not** exposed to the GUI in this phase; it stays CLI-only.
+  archived: true, changed }`. Mirrors `target remove` (archive, **reversible**: re-adding the target
+  via `POST .../targets` reactivates it — there is no separate "restore" call). Archived targets are
+  not listed by the engagement endpoint. Purge (irreversible) is **not** exposed to the GUI; CLI-only.
 - `POST /api/engagements/{slug}/targets/repin` body `{ target, ip }` → `{ engagement, canonical,
-  address, repinned: true }`. Mirrors `target repin`; the address is first added as an include rule.
+  address, repinned: true }`. Mirrors `target repin`. `ip` must be a **single plain IP address** (no
+  CIDR, no hostname) → 409 otherwise. The target must already exist → 409 otherwise. The address is
+  added as an include rule as part of the re-pin; if the re-pin then fails, a rule added here is rolled
+  back, so a failed re-pin never widens scope.
 - `POST /api/engagements/{slug}/scope` body `{ value, exclude?, note? }` → `{ engagement, value,
   action, added: true }`. Mirrors `scope add` (`exclude: true` → an exclude rule).
 - `POST /api/engagements/{slug}/scope/remove` body `{ value, exclude? }` → `{ engagement, value,
@@ -403,3 +425,9 @@ target, archived engagement, bad value). All writes serialise on the server's sh
 - Unknown-target or unknown-engagement: `404` with `{ "error": "not_found" }`.
 - The frontend must tolerate any section being empty (e.g. a target with no findings, no web,
   no services) — the sample covers the populated case; also test the empty case.
+- **Request guard (S1).** The server refuses DNS-rebinding and cross-site requests on every route:
+  a `Host` header that is not an IP literal or `localhost` → `403`; in production, a present `Origin`
+  that is not this same server (its own host+port) → `403`; a POST whose body is not
+  `application/json` → `415`. The same-origin app meets all three automatically (relative `/api`
+  paths, `Content-Type: application/json`). In dev, the Vite proxy's cross-origin `Origin` is allowed
+  only because the server was started with `--dev-cors`; never rely on that in production.
