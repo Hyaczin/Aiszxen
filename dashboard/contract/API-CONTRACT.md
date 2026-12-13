@@ -200,12 +200,33 @@ G6–G13 are **deferred within phase one** (each has a non-inventing fallback; n
 exist on a port whose service-enumeration module has not run (`coverage … not_run`) — findings also come
 from recon and scripts, so "has a finding" and "fully enumerated" are independent.
 
+## Live phase — read model + Stop (implemented; polling, not SSE)
+
+Watch and stop a run; approving/deciding and starting a run are **not** here yet. Clients poll
+`/events` with a cursor; there is no SSE. All text/payloads are redacted.
+
+- `GET /api/tasks[?engagement=&target=]` → `{ "tasks": [ { task_id, target, goal, objective, mode,
+  phase, status, stop_requested, stop_reason, started_at, ended_at, stats, active } ] }`.
+  `status`: `created | running | waiting_approval | stopped | completed | failed | budget_exhausted`.
+- `GET /api/tasks/{id}` → the summary above plus `plan`, `pending_approvals` (count),
+  `graph_counts` `{nodes, edges}`, and `last_event_id` (poll cursor).
+- `GET /api/tasks/{id}/events?after=<id>&limit=<=500` → `{ "events": [ { id, ts, level, event,
+  message, intent_id, context } ], "cursor": <id> }`. Poll with `after = last cursor`.
+- `GET /api/tasks/{id}/graph` → `{ "nodes": [...], "edges": [...] }` (the exploration graph).
+- `GET /api/tasks/{id}/approvals` → **read-only** grouped view: `{ "groups": [ { type, risk,
+  steps_to_approve, groupable, count, members:[{intent_id, target, confidence, rationale, payload}] } ],
+  "pending_total", "note" }`. Groups split at the risk cap (passive/active_safe ≤20, active_noisy ≤10;
+  intrusive/destructive/unknown never grouped) and are computed on the true payload.
+- `POST /api/tasks/{id}/stop` body `{ "reason"?: string }` → `{ task_id, stop_requested: true,
+  reason, status: "stopping" }`. 404 unknown task; **409** if the task is already terminal.
+
 ## Explicitly NOT in this phase (will 404 / not exist yet)
 
-- Starting, watching, or stopping runs; live/SSE feeds.
-- The approval queue, grouped approvals, risk plates.
-- The auto-run setting and the Settings page it lives on.
+- Starting or resuming a run; **deciding** (approve/deny) approvals — these execute intrusive actions
+  and await the approval-UX sign-off.
+- Risk plates UI, the auto-run setting and the Settings page it lives on.
 - Reviewer downloads (buttons absent **and** the server refuses such requests).
+- SSE/WebSocket streaming (the live view polls `/events`).
 
 ## Conventions
 

@@ -12,7 +12,9 @@ import pytest
 
 from aiszx.app import AppContext
 from aiszx.dashboard.service import DashboardService, NotFound
+from aiszx.dashboard.live import LiveService, LiveConflict, LiveNotFound
 from aiszx.dashboard.server import serve
+from aiszx.offensive.store import OffensiveStore
 
 pytest.importorskip("jinja2")
 
@@ -122,16 +124,84 @@ def test_hide_raw_paths_strips_names_to_counts():
     assert "evidence" not in unit and unit["evidence_count"] == 2
 
 
+# -- live phase (read model + stop) -----------------------------------------
+
+def _make_task(app):
+    eng = app.engagements().find("default")
+    target = app.targets().find(eng, TARGET)
+    store = OffensiveStore(app.db, app.config.data_dir)
+    return store, store.create_task(
+        engagement_id=eng.id, target_id=target.id, target_name=TARGET, goal="map the host",
+        objective="enumerate", mode="assisted", phase="recon", run_id="OR-1", run_dir="runs/OR-1",
+        pinned_address=TARGET, budget={}, owner_pid=None, owner_host=None)
+
+
+def test_live_tasks_lists_created_task(app):
+    live = LiveService(app)
+    assert live.tasks()["tasks"] == []
+    _store, task = _make_task(app)
+    listed = live.tasks()["tasks"]
+    assert len(listed) == 1
+    assert listed[0]["task_id"] == task.id
+    assert listed[0]["status"] == "created"
+    assert listed[0]["active"] is True
+
+
+def test_live_state_and_events_and_graph(app):
+    live = LiveService(app)
+    store, task = _make_task(app)
+    state = live.state(task.id)
+    assert state["phase"] == "recon"
+    assert state["pending_approvals"] == 0
+    assert state["graph_counts"]["nodes"] >= 1  # the goal node
+    assert state["last_event_id"] >= 1          # task.created event
+    evs = live.events(task.id, after=0)
+    assert any(e["event"] == "task.created" for e in evs["events"])
+    assert evs["cursor"] >= 1
+    # cursor advances: nothing new after the latest id
+    assert live.events(task.id, after=evs["cursor"])["events"] == []
+    assert "nodes" in live.graph(task.id) and "edges" in live.graph(task.id)
+
+
+def test_live_stop_sets_flag_and_rejects_terminal(app):
+    live = LiveService(app)
+    store, task = _make_task(app)
+    res = live.stop(task.id, "done for now", "tester")
+    assert res["stop_requested"] is True and res["status"] == "stopping"
+    assert store.stop_requested(task.id) is True
+    # a terminal task cannot be stopped
+    store.update_task(task.id, status="completed")
+    with pytest.raises(LiveConflict):
+        live.stop(task.id, "", "tester")
+
+
+def test_live_unknown_task_raises(app):
+    live = LiveService(app)
+    with pytest.raises(LiveNotFound):
+        live.state("OT-nope")
+
+
+def test_live_approvals_empty_is_readonly_view(app):
+    live = LiveService(app)
+    _store, task = _make_task(app)
+    appr = live.approvals(task.id)
+    assert appr["pending_total"] == 0
+    assert appr["groups"] == []
+    assert "not wired" in appr["note"]
+
+
 # -- HTTP server ------------------------------------------------------------
 
-def _serve_one(httpd, url: str) -> tuple[int, dict]:
-    """Issue one GET from a client thread while the server handles it on THIS (main) thread,
+def _serve_one(httpd, url: str, *, method: str = "GET", body: bytes | None = None) -> tuple[int, dict]:
+    """Issue one request from a client thread while the server handles it on THIS (main) thread,
     so the sqlite connection is only ever touched by the thread that created it."""
     captured: dict = {}
 
     def client():
+        req = urllib.request.Request(url, data=body, method=method,
+                                     headers={"Content-Type": "application/json"} if body is not None else {})
         try:
-            with urllib.request.urlopen(url) as resp:
+            with urllib.request.urlopen(req) as resp:
                 captured["status"] = resp.status
                 captured["body"] = json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
@@ -168,3 +238,19 @@ def test_http_unknown_route_is_404(app):
         assert body == {"error": "not_found"}
     finally:
         httpd.server_close()
+
+
+def test_http_live_tasks_and_stop(app):
+    _store, task = _make_task(app)
+    httpd = serve(app, host="127.0.0.1", port=0)
+    port = httpd.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    try:
+        status, body = _serve_one(httpd, f"{base}/api/tasks")
+        assert status == 200 and body["tasks"][0]["task_id"] == task.id
+        status, body = _serve_one(httpd, f"{base}/api/tasks/{task.id}/stop",
+                                  method="POST", body=b'{"reason": "enough"}')
+        assert status == 200 and body["stop_requested"] is True and body["status"] == "stopping"
+    finally:
+        httpd.server_close()
+    assert _store.stop_requested(task.id) is True

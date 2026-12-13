@@ -10,9 +10,16 @@ Routes (see ``dashboard/contract/API-CONTRACT.md``):
     GET /api/engagements/{slug}/targets/{target}/report
     GET /api/engagements/{slug}/targets/{target}/findings[?severity=&confidence=&classification=]
     GET /api/engagements/{slug}/targets/{target}/evidence
+    GET  /api/tasks[?engagement=&target=]         live: offensive tasks
+    GET  /api/tasks/{id}                          live: task state
+    GET  /api/tasks/{id}/events[?after=&limit=]   live: event log (cursor-polled)
+    GET  /api/tasks/{id}/graph                     live: exploration graph
+    GET  /api/tasks/{id}/approvals                 live: pending approvals (read-only, grouped)
+    POST /api/tasks/{id}/stop                       live: request a cooperative stop
     GET /  (+ static assets)  -> the built frontend in <dir>, if present; else a JSON hint.
 
-The live/approval/Stop phase (runs, SSE, approvals) is intentionally absent.
+Deciding approvals and starting/resuming runs are intentionally absent (they execute intrusive
+actions and depend on the approval-UX sign-off). Live updates use short-polling, not SSE.
 """
 
 from __future__ import annotations
@@ -26,10 +33,32 @@ from pathlib import Path
 from typing import Any, Callable
 
 from aiszx.app import AppContext
+from aiszx.dashboard.live import LiveConflict, LiveNotFound, LiveService
 from aiszx.dashboard.service import DashboardService, NotFound
 
 _ENG = r"(?P<slug>[^/]+)"
 _TGT = r"(?P<target>[^/]+)"
+_TASK = r"(?P<task>[^/]+)"
+
+
+def _q1(q: dict[str, list[str]], key: str) -> str | None:
+    v = q.get(key)
+    return v[0] if v else None
+
+
+def _live_routes(live: LiveService) -> list[tuple[re.Pattern, Callable[..., dict[str, Any]]]]:
+    return [
+        (re.compile(rf"^/api/tasks/{_TASK}/events$"),
+         lambda m, q: live.events(_dec(m["task"]), int(_q1(q, "after") or 0), int(_q1(q, "limit") or 200))),
+        (re.compile(rf"^/api/tasks/{_TASK}/graph$"),
+         lambda m, q: live.graph(_dec(m["task"]))),
+        (re.compile(rf"^/api/tasks/{_TASK}/approvals$"),
+         lambda m, q: live.approvals(_dec(m["task"]))),
+        (re.compile(rf"^/api/tasks/{_TASK}$"),
+         lambda m, q: live.state(_dec(m["task"]))),
+        (re.compile(r"^/api/tasks$"),
+         lambda m, q: live.tasks(_q1(q, "engagement"), _q1(q, "target"))),
+    ]
 
 
 def _routes(svc: DashboardService) -> list[tuple[re.Pattern, Callable[..., dict[str, Any]]]]:
@@ -51,8 +80,11 @@ def _dec(s: str) -> str:
     return urllib.parse.unquote(s)
 
 
-def make_handler(svc: DashboardService, static_dir: Path | None, *, dev_cors: bool) -> type[BaseHTTPRequestHandler]:
-    routes = _routes(svc)
+def make_handler(svc: DashboardService, live: LiveService, static_dir: Path | None,
+                 *, dev_cors: bool, actor: str = "operator") -> type[BaseHTTPRequestHandler]:
+    routes = _routes(svc) + _live_routes(live)
+    post_routes = [(re.compile(rf"^/api/tasks/{_TASK}/stop$"),
+                    lambda m, body: live.stop(_dec(m["task"]), str(body.get("reason") or ""), actor))]
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "AiszxenDashboard/1"
@@ -62,7 +94,8 @@ def make_handler(svc: DashboardService, static_dir: Path | None, *, dev_cors: bo
         def _cors(self) -> None:
             if dev_cors:
                 self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
         def _send_json(self, status: int, payload: Any) -> None:
             body = json.dumps(payload).encode("utf-8")
@@ -103,19 +136,45 @@ def make_handler(svc: DashboardService, static_dir: Path | None, *, dev_cors: bo
             else:
                 self._handle_static(path)
 
+        def do_POST(self) -> None:  # noqa: N802
+            path = urllib.parse.urlparse(self.path).path
+            body = self._read_json_body()
+            for pattern, handler in post_routes:
+                m = pattern.match(path)
+                if m:
+                    self._guarded(handler, m.groupdict(), body)
+                    return
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+
+        def _read_json_body(self) -> dict[str, Any]:
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                if length <= 0:
+                    return {}
+                raw = self.rfile.read(length).decode("utf-8")
+                data = json.loads(raw)
+                return data if isinstance(data, dict) else {}
+            except (ValueError, OSError):
+                return {}
+
         def _handle_api(self, path: str, query: dict[str, list[str]]) -> None:
             for pattern, handler in routes:
                 m = pattern.match(path)
                 if m:
-                    try:
-                        self._send_json(HTTPStatus.OK, handler(m.groupdict(), query))
-                    except NotFound:
-                        self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
-                    except Exception as exc:  # never leak a stack trace to the browser
-                        self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR,
-                                        {"error": "internal_error", "detail": str(exc)})
+                    self._guarded(handler, m.groupdict(), query)
                     return
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+
+        def _guarded(self, call: Callable[..., dict[str, Any]], *args: Any) -> None:
+            try:
+                self._send_json(HTTPStatus.OK, call(*args))
+            except (NotFound, LiveNotFound):
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+            except LiveConflict as exc:
+                self._send_json(HTTPStatus.CONFLICT, {"error": "conflict", "detail": str(exc)})
+            except Exception as exc:  # never leak a stack trace to the browser
+                self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR,
+                                {"error": "internal_error", "detail": str(exc)})
 
         def _handle_static(self, path: str) -> None:
             if static_dir is None:
@@ -159,5 +218,6 @@ def serve(app: AppContext, *, host: str = "127.0.0.1", port: int = 8787,
           static_dir: Path | None = None, dev_cors: bool = False) -> HTTPServer:
     """Build and return a running-capable HTTPServer. Caller invokes serve_forever()."""
     svc = DashboardService(app)
-    handler = make_handler(svc, static_dir, dev_cors=dev_cors)
+    live = LiveService(app)
+    handler = make_handler(svc, live, static_dir, dev_cors=dev_cors, actor=app.actor)
     return HTTPServer((host, port), handler)
