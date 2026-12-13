@@ -13,6 +13,7 @@ import pytest
 from aiszx.app import AppContext
 from aiszx.dashboard.service import DashboardService, NotFound
 from aiszx.dashboard.live import ALWAYS_GATED_RISKS, LiveService, LiveConflict, LiveNotFound
+from aiszx.dashboard.manage import ManageService
 from aiszx.dashboard.server import serve
 from aiszx.offensive.store import OffensiveStore
 from aiszx.offensive.models import INTENT_TYPES, IntentCandidate
@@ -465,3 +466,147 @@ def test_http_live_tasks_and_stop(app):
     finally:
         httpd.server_close()
     assert _store.stop_requested(task.id) is True
+
+
+# -- management writes (CLI/GUI parity, phase 1) ----------------------------
+
+@pytest.fixture
+def manage(app) -> ManageService:
+    return ManageService(app)
+
+
+def test_manage_create_engagement_appears_in_overview(manage, svc):
+    out = manage.create_engagement({"slug": "acme", "name": "Acme Corp",
+                                    "authorisation_ref": "LOA-2026-001"})
+    assert out["created"] is True and out["slug"] == "acme"
+    assert out["authorisation_ref"] == "LOA-2026-001"
+    slugs = {e["slug"] for e in svc.overview()["engagements"]}
+    assert slugs == {"default", "acme"}
+
+
+def test_manage_create_engagement_blank_slug_is_conflict(manage):
+    with pytest.raises(LiveConflict):
+        manage.create_engagement({"name": "no slug"})
+
+
+def test_manage_create_engagement_duplicate_is_conflict(manage):
+    manage.create_engagement({"slug": "acme"})
+    with pytest.raises(LiveConflict):
+        manage.create_engagement({"slug": "acme"})
+
+
+def test_manage_update_engagement_sets_authorisation_ref(manage, app):
+    out = manage.update_engagement("default", {"authorisation_ref": "LOA-9"})
+    assert out["updated"] is True and out["authorisation_ref"] == "LOA-9"
+    # parity: the same value the CLI would have written, read straight from the store
+    assert app.engagements().get("default").authorisation_ref == "LOA-9"
+
+
+def test_manage_update_unknown_engagement_is_not_found(manage):
+    with pytest.raises(LiveNotFound):
+        manage.update_engagement("ghost", {"name": "x"})
+
+
+def test_manage_add_target_in_scope(manage, svc):
+    inside = manage.add_target("default", {"target": "10.129.1.1"})
+    assert inside["added"] is True and inside["in_scope"] is True
+    detail = svc.engagement_detail("default")
+    canonicals = {t["canonical"] for t in detail["targets"]}
+    assert {"10.129.1.1", TARGET} <= canonicals
+
+
+def test_manage_add_out_of_scope_target_is_refused(manage):
+    # parity with the CLI: `target add` refuses an out-of-scope target unless it's added to scope
+    with pytest.raises(LiveConflict):
+        manage.add_target("default", {"target": "192.0.2.5"})
+
+
+def test_manage_add_out_of_scope_target_with_add_to_scope(manage):
+    # mirrors `target add --scope`: include exactly this target, then it's in scope
+    out = manage.add_target("default", {"target": "192.0.2.5", "add_to_scope": True})
+    assert out["added"] is True and out["in_scope"] is True
+
+
+def test_manage_add_target_requires_target(manage):
+    with pytest.raises(LiveConflict):
+        manage.add_target("default", {})
+
+
+def test_manage_add_target_unknown_engagement_is_not_found(manage):
+    with pytest.raises(LiveNotFound):
+        manage.add_target("ghost", {"target": "10.129.1.1"})
+
+
+def test_manage_archive_target(manage, app):
+    manage.add_target("default", {"target": "10.129.1.1"})
+    out = manage.archive_target("default", {"target": "10.129.1.1"})
+    assert out["archived"] is True
+
+
+def test_manage_add_then_remove_scope_flips_decision(manage):
+    # a value outside the seeded 10.129.0.0/16 starts out of scope
+    before = manage.check_scope("default", "198.51.100.10")
+    assert before["in_scope"] is False
+    manage.add_scope("default", {"value": "198.51.100.0/24"})
+    after = manage.check_scope("default", "198.51.100.10")
+    assert after["in_scope"] is True
+    manage.remove_scope("default", {"value": "198.51.100.0/24"})
+    restored = manage.check_scope("default", "198.51.100.10")
+    assert restored["in_scope"] is False
+
+
+def test_manage_add_scope_requires_value(manage):
+    with pytest.raises(LiveConflict):
+        manage.add_scope("default", {})
+
+
+def test_manage_check_scope_unknown_engagement_is_not_found(manage):
+    with pytest.raises(LiveNotFound):
+        manage.check_scope("ghost", "10.129.1.1")
+
+
+# -- management writes over HTTP (routes wired through the server) -----------
+
+def test_http_create_engagement_and_add_scope_and_target(app):
+    httpd = serve(app, host="127.0.0.1", port=0)
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        status, body = _serve_one(httpd, f"{base}/api/engagements", method="POST",
+                                  body=b'{"slug": "acme", "authorisation_ref": "LOA-1"}')
+        assert status == 200 and body["created"] is True
+
+        status, body = _serve_one(httpd, f"{base}/api/engagements/acme/scope", method="POST",
+                                  body=b'{"value": "203.0.113.0/24"}')
+        assert status == 200 and body["added"] is True
+
+        status, body = _serve_one(httpd, f"{base}/api/engagements/acme/scope/check", method="POST",
+                                  body=b'{"value": "203.0.113.7"}')
+        assert status == 200 and body["in_scope"] is True
+
+        status, body = _serve_one(httpd, f"{base}/api/engagements/acme/targets", method="POST",
+                                  body=b'{"target": "203.0.113.7"}')
+        assert status == 200 and body["added"] is True and body["in_scope"] is True
+    finally:
+        httpd.server_close()
+
+
+def test_http_create_duplicate_engagement_is_409(app):
+    httpd = serve(app, host="127.0.0.1", port=0)
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        status, _ = _serve_one(httpd, f"{base}/api/engagements", method="POST",
+                               body=b'{"slug": "default"}')
+        assert status == 409
+    finally:
+        httpd.server_close()
+
+
+def test_http_add_target_unknown_engagement_is_404(app):
+    httpd = serve(app, host="127.0.0.1", port=0)
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        status, body = _serve_one(httpd, f"{base}/api/engagements/ghost/targets", method="POST",
+                                  body=b'{"target": "10.129.1.1"}')
+        assert status == 404
+    finally:
+        httpd.server_close()

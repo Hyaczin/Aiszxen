@@ -1,0 +1,164 @@
+"""Write/management operations for the dashboard — CLI/GUI parity, phase 1 (engagements, targets, scope).
+
+Every method calls the SAME store/manager the CLI commands call (EngagementStore, TargetManager,
+ScopeStore), so the dashboard and the terminal behave identically and share one validation and safety
+path — scope checks, archived-engagement refusal, authorisation handling, slug normalisation. This layer
+adds no rules of its own; it only turns a JSON request into that call and the result into JSON.
+
+Engine validation errors (duplicate slug, out-of-scope, archived, bad target) surface as LiveConflict
+(HTTP 409) with the engine's own message. Writes run under the server's shared DB lock, like the reads.
+"""
+
+from __future__ import annotations
+
+import threading
+from typing import Any
+
+from aiszx.app import AppContext
+from aiszx.core.errors import AiszxError, NotFoundError
+from aiszx.dashboard.live import LiveConflict, LiveNotFound
+from aiszx.targets.scope import EXCLUDE, INCLUDE
+from aiszx.targets.identity import normalise_target
+
+
+class ManageService:
+    def __init__(self, app: AppContext, *, lock: "threading.Lock | None" = None) -> None:
+        self.app = app
+        self._lock = lock or threading.Lock()
+
+    # -- helpers ------------------------------------------------------------
+    def _eng(self, slug: str | None):
+        """Resolve an engagement by slug. Unknown slug -> 404 (not 500); blank -> 409."""
+        if not slug:
+            raise LiveConflict("an engagement slug is required")
+        try:
+            return self.app.engagements().get(slug)
+        except NotFoundError as exc:
+            raise LiveNotFound(str(exc)) from exc
+
+    # -- engagements --------------------------------------------------------
+    def create_engagement(self, body: dict[str, Any]) -> dict[str, Any]:
+        slug = str(body.get("slug") or "").strip()
+        if not slug:
+            raise LiveConflict("slug is required")
+        with self._lock:
+            try:
+                eng = self.app.engagements().create(
+                    slug, name=_s(body, "name"), description=_s(body, "description"),
+                    authorisation_ref=_s(body, "authorisation_ref"),
+                    valid_from=_s(body, "valid_from"), valid_until=_s(body, "valid_until"))
+            except AiszxError as exc:
+                raise LiveConflict(str(exc)) from exc
+            return {"slug": eng.slug, "name": eng.name, "authorisation_ref": eng.authorisation_ref,
+                    "validity": eng.validity(), "created": True}
+
+    def update_engagement(self, slug: str, body: dict[str, Any]) -> dict[str, Any]:
+        clear = tuple(c for c in (body.get("clear") or []) if c in ("valid_from", "valid_until", "max_safety"))
+        with self._lock:
+            self._eng(slug)  # unknown slug -> 404 before we attempt the write
+            try:
+                eng = self.app.engagements().update(
+                    slug, name=_s(body, "name"), description=_s(body, "description"),
+                    authorisation_ref=_s(body, "authorisation_ref"),
+                    valid_from=_s(body, "valid_from"), valid_until=_s(body, "valid_until"),
+                    max_safety=_s(body, "max_safety"), clear=clear)
+            except AiszxError as exc:
+                raise LiveConflict(str(exc)) from exc
+            return {"slug": eng.slug, "name": eng.name, "authorisation_ref": eng.authorisation_ref,
+                    "validity": eng.validity(), "max_safety": eng.roe.get("max_safety"), "updated": True}
+
+    # -- targets ------------------------------------------------------------
+    def add_target(self, slug: str, body: dict[str, Any]) -> dict[str, Any]:
+        raw = str(body.get("target") or "").strip()
+        if not raw:
+            raise LiveConflict("target is required")
+        with self._lock:
+            eng = self._eng(slug)
+            try:
+                result = self.app.targets().add(
+                    eng.slug, raw, add_to_scope=bool(body.get("add_to_scope")),
+                    resolve=(None if body.get("resolve") is None else bool(body.get("resolve"))),
+                    notes=_s(body, "notes"))
+            except AiszxError as exc:
+                raise LiveConflict(str(exc)) from exc
+            t = result.target
+            return {"engagement": eng.slug, "canonical": t.canonical, "kind": t.kind,
+                    "in_scope": result.decision.in_scope, "added": True}
+
+    def archive_target(self, slug: str, body: dict[str, Any]) -> dict[str, Any]:
+        raw = str(body.get("target") or "").strip()
+        with self._lock:
+            eng = self._eng(slug)
+            try:
+                t, changed = self.app.targets().archive(eng, raw)
+            except AiszxError as exc:
+                raise LiveConflict(str(exc)) from exc
+            return {"engagement": eng.slug, "canonical": t.canonical, "archived": True, "changed": changed}
+
+    def repin_target(self, slug: str, body: dict[str, Any]) -> dict[str, Any]:
+        raw = str(body.get("target") or "").strip()
+        ip = str(body.get("ip") or "").strip()
+        if not raw or not ip:
+            raise LiveConflict("target and ip are required")
+        with self._lock:
+            eng = self._eng(slug)
+            try:
+                self.app.scope().add(eng, ip, INCLUDE, note="re-pin via dashboard")
+                t = self.app.targets().repin(eng, raw, ip)
+                self.app.scope().write_mirror(eng)
+            except AiszxError as exc:
+                raise LiveConflict(str(exc)) from exc
+            return {"engagement": eng.slug, "canonical": t.canonical, "address": ip, "repinned": True}
+
+    # -- scope --------------------------------------------------------------
+    def add_scope(self, slug: str, body: dict[str, Any]) -> dict[str, Any]:
+        value = str(body.get("value") or "").strip()
+        if not value:
+            raise LiveConflict("value is required")
+        action = EXCLUDE if body.get("exclude") else INCLUDE
+        with self._lock:
+            eng = self._eng(slug)
+            try:
+                self.app.scope().add(eng, value, action, _s(body, "note"))
+                self.app.scope().write_mirror(eng)
+            except AiszxError as exc:
+                raise LiveConflict(str(exc)) from exc
+            return {"engagement": eng.slug, "value": value, "action": action, "added": True}
+
+    def remove_scope(self, slug: str, body: dict[str, Any]) -> dict[str, Any]:
+        value = str(body.get("value") or "").strip()
+        action = EXCLUDE if body.get("exclude") else INCLUDE
+        with self._lock:
+            eng = self._eng(slug)
+            try:
+                self.app.scope().remove(eng, value, action)
+                self.app.scope().write_mirror(eng)
+            except AiszxError as exc:
+                raise LiveConflict(str(exc)) from exc
+            return {"engagement": eng.slug, "value": value, "action": action, "removed": True}
+
+    def check_scope(self, slug: str, value: str, *, resolve: bool = False) -> dict[str, Any]:
+        """Read-only: would this host/CIDR be in scope? Mirrors `scope check` exactly."""
+        with self._lock:
+            eng = self._eng(slug)
+            try:
+                identity = normalise_target(value)
+                addresses: list[str] = []
+                if resolve and not identity.is_ip:
+                    from aiszx.targets import resolver
+                    addresses = list(resolver.resolve_host(identity.canonical))
+                decision = self.app.scope().policy(eng).evaluate(identity, addresses)
+            except AiszxError as exc:
+                raise LiveConflict(str(exc)) from exc
+            return {"engagement": eng.slug, "value": value,
+                    "in_scope": decision.in_scope, "reasons": list(decision.reasons),
+                    "warnings": list(decision.warnings)}
+
+
+def _s(body: dict[str, Any], key: str) -> str | None:
+    """A trimmed string field, or None when absent/blank — so an omitted field means 'leave unchanged'."""
+    v = body.get(key)
+    if v is None:
+        return None
+    v = str(v).strip()
+    return v or None

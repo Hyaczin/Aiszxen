@@ -1,4 +1,4 @@
-"""Dependency-free HTTP server for the read-only dashboard API.
+"""Dependency-free HTTP server for the dashboard API (read views, live runs, and management writes).
 
 Stdlib ``http.server`` only — no FastAPI/uvicorn — to keep the project's runtime dependencies to
 PyYAML + Jinja2. Requests are handled one at a time (the sqlite connection has thread affinity and
@@ -20,6 +20,14 @@ Routes (see ``dashboard/contract/API-CONTRACT.md``):
     POST /api/tasks/{id}/resume                     live: resume a parked run
     POST /api/tasks/{id}/decide                     live: approve/deny pending intents
     POST /api/tasks/{id}/stop                       live: stop (cooperative, or finalise if parked)
+    POST /api/engagements                            manage: create an engagement
+    POST /api/engagements/{slug}                     manage: update engagement metadata (incl. auth ref)
+    POST /api/engagements/{slug}/targets             manage: add a target
+    POST /api/engagements/{slug}/targets/archive     manage: archive a target
+    POST /api/engagements/{slug}/targets/repin       manage: re-pin a target to an address
+    POST /api/engagements/{slug}/scope               manage: add an include/exclude scope rule
+    POST /api/engagements/{slug}/scope/remove        manage: remove a scope rule
+    POST /api/engagements/{slug}/scope/check         manage: check a value against scope (read-only)
     GET /  (+ static assets)  -> the built frontend in <dir>, if present; else a JSON hint.
 
 These run intrusive actions through the engine's own approval gate. Live updates use short-polling,
@@ -39,6 +47,7 @@ from typing import Any, Callable
 
 from aiszx.app import AppContext
 from aiszx.dashboard.live import LiveConflict, LiveNotFound, LiveService
+from aiszx.dashboard.manage import ManageService
 from aiszx.dashboard.service import DashboardService, NotFound
 
 _ENG = r"(?P<slug>[^/]+)"
@@ -89,7 +98,35 @@ def _dec(s: str) -> str:
     return urllib.parse.unquote(s)
 
 
-def make_handler(svc: DashboardService, live: LiveService, static_dir: Path | None,
+def _manage_routes(manage: ManageService) -> list[tuple[re.Pattern, Callable[..., dict[str, Any]]]]:
+    """Write routes — CLI/GUI parity. Each delegates to the same store the matching CLI command uses.
+
+    All anchored with ``$``, so the more specific target/scope sub-paths never shadow the collection
+    routes; order among them is therefore irrelevant.
+    """
+    return [
+        (re.compile(rf"^/api/engagements/{_ENG}/targets/archive$"),
+         lambda m, body: manage.archive_target(_dec(m["slug"]), body)),
+        (re.compile(rf"^/api/engagements/{_ENG}/targets/repin$"),
+         lambda m, body: manage.repin_target(_dec(m["slug"]), body)),
+        (re.compile(rf"^/api/engagements/{_ENG}/targets$"),
+         lambda m, body: manage.add_target(_dec(m["slug"]), body)),
+        (re.compile(rf"^/api/engagements/{_ENG}/scope/remove$"),
+         lambda m, body: manage.remove_scope(_dec(m["slug"]), body)),
+        (re.compile(rf"^/api/engagements/{_ENG}/scope/check$"),
+         lambda m, body: manage.check_scope(_dec(m["slug"]), str(body.get("value") or ""),
+                                            resolve=bool(body.get("resolve")))),
+        (re.compile(rf"^/api/engagements/{_ENG}/scope$"),
+         lambda m, body: manage.add_scope(_dec(m["slug"]), body)),
+        (re.compile(rf"^/api/engagements/{_ENG}$"),
+         lambda m, body: manage.update_engagement(_dec(m["slug"]), body)),
+        (re.compile(r"^/api/engagements$"),
+         lambda m, body: manage.create_engagement(body)),
+    ]
+
+
+def make_handler(svc: DashboardService, live: LiveService, manage: ManageService,
+                 static_dir: Path | None,
                  *, dev_cors: bool, actor: str = "operator") -> type[BaseHTTPRequestHandler]:
     routes = _routes(svc) + _live_routes(live)
     post_routes = [
@@ -105,7 +142,7 @@ def make_handler(svc: DashboardService, live: LiveService, static_dir: Path | No
                                     goal=str(body.get("goal") or ""),
                                     objective=str(body.get("objective") or "web"),
                                     mode=str(body.get("mode") or "assisted"))),
-    ]
+    ] + _manage_routes(manage)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "AiszxenDashboard/1"
@@ -246,7 +283,8 @@ def serve(app: AppContext, *, host: str = "127.0.0.1", port: int = 8787,
     db_lock = threading.Lock()
     svc = DashboardService(app, lock=db_lock)
     live = LiveService(app, lock=db_lock)
-    handler = make_handler(svc, live, static_dir, dev_cors=dev_cors, actor=app.actor)
+    manage = ManageService(app, lock=db_lock)
+    handler = make_handler(svc, live, manage, static_dir, dev_cors=dev_cors, actor=app.actor)
     httpd = ThreadingHTTPServer((host, port), handler)
     httpd.daemon_threads = True  # don't let lingering handler threads block interpreter shutdown
     return httpd
