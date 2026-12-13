@@ -61,6 +61,8 @@ def _live_routes(live: LiveService) -> list[tuple[re.Pattern, Callable[..., dict
          lambda m, q: live.approvals(_dec(m["task"]))),
         (re.compile(rf"^/api/tasks/{_TASK}/decisions$"),
          lambda m, q: live.decisions(_dec(m["task"]))),
+        (re.compile(r"^/api/policy$"),
+         lambda m, q: live.policy()),
         (re.compile(rf"^/api/tasks/{_TASK}$"),
          lambda m, q: live.state(_dec(m["task"]))),
         (re.compile(r"^/api/tasks$"),

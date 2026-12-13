@@ -234,7 +234,7 @@ def test_live_approvals_empty_is_readonly_view(app):
     appr = live.approvals(task.id)
     assert appr["pending_total"] == 0
     assert appr["groups"] == []
-    assert appr["scope"] in ("in_scope", "out_of_scope", "undecided")
+    assert appr["job_scope"] in ("in_scope", "out_of_scope", "undecided")
 
 
 # -- live phase (execution: start / resume / decide) ------------------------
@@ -331,10 +331,13 @@ def test_approvals_members_carry_scope_and_decisions_are_recorded(app):
     """#8 each pending member carries the task scope; #9 decisions are retrievable for recovery."""
     live = LiveService(app, runs=_fake_runs(app))
     store, task = _make_task(app)
+    # engagement scope is 10.129.0.0/16: an action on that host is in_scope; one aimed at another host
+    # is out_of_scope even though the JOB is in scope (G21 — per-action, not per-job).
     intent = _add_pending(store, task.id, "active_noisy", "ftp://10.129.73.247")
-    appr = live.approvals(task.id)
-    member = appr["groups"][0]["members"][0]
-    assert member["scope"] in ("in_scope", "out_of_scope", "undecided")
+    off = _add_pending(store, task.id, "active_noisy", "http://10.200.0.1/x")
+    members = {m["intent_id"]: m for g in live.approvals(task.id)["groups"] for m in g["members"]}
+    assert members[intent.id]["scope"] == "in_scope"
+    assert members[off.id]["scope"] == "out_of_scope"
     live.decide(task.id, [intent.id], "denied", "tester", note="not in scope")
     rec = live.decisions(task.id)["decisions"]
     assert len(rec) == 1

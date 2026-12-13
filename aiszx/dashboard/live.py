@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import threading
 from typing import Any
+from urllib.parse import urlparse
 
 from aiszx.app import AppContext
 from aiszx.core.errors import AiszxError
@@ -23,11 +24,13 @@ from aiszx.core.timeutil import iso
 from aiszx.dashboard.runmanager import RunManager
 from aiszx.dashboard.service import scope_state
 from aiszx.offensive.models import (
-    ACTIVE_TASK_STATES, CREATED, PENDING_APPROVAL, STOPPED, TERMINAL_TASK_STATES, WAITING_APPROVAL,
+    ACTIVE_TASK_STATES, CREATED, INTENT_TYPES, PENDING_APPROVAL, STOPPED, TERMINAL_TASK_STATES,
+    WAITING_APPROVAL,
 )
 from aiszx.offensive.runner import OffensiveRunner
 from aiszx.offensive.store import OffensiveStore
 from aiszx.reporting.redact import Redactor
+from aiszx.targets.identity import normalise_target
 
 _MODES = ("assisted", "semi_auto", "auto")
 
@@ -85,12 +88,15 @@ class LiveService:
         t = self.app.targets().find(eng, target)
         return t.id if t else None
 
+    def _task_engagement(self, task):
+        engs = {e.id: e for e in self.app.engagements().list(include_archived=True)}
+        return engs.get(task.engagement_id)
+
     def _task_scope(self, task) -> str:
         """Scope tri-state of the engagement target the run is bound to. create_task already enforced
         in-scope + authorisation, so this is normally in_scope; it turns out_of_scope/undecided only if
-        the engagement's scope changed since. Every pending action under the task inherits it."""
-        engs = {e.id: e for e in self.app.engagements().list(include_archived=True)}
-        eng = engs.get(task.engagement_id)
+        the engagement's scope changed since. This is the JOB's scope (see per-action scope below)."""
+        eng = self._task_engagement(task)
         if eng is None:
             return "undecided"
         tm = self.app.targets()
@@ -98,6 +104,38 @@ class LiveService:
         if target is None:
             return "undecided"
         return scope_state(tm, target)
+
+    @staticmethod
+    def _host_of(raw: str) -> str:
+        """Extract the host from an action target that may be a bare host, host:port, [ipv6]:port or a
+        URL. Pure string/urlparse work — never DNS."""
+        r = (raw or "").strip()
+        if "://" in r:
+            return urlparse(r).hostname or ""
+        if r.startswith("["):
+            end = r.find("]")
+            return r[1:end] if end >= 0 else r
+        if r.count(":") == 1:
+            host, port = r.rsplit(":", 1)
+            if port.isdigit():
+                return host
+        return r
+
+    def _action_scope(self, policy, raw: str) -> str:
+        """Scope of ONE action's own target (G21), evaluated against the engagement's scope policy so an
+        action aimed at a different/unregistered host is not shown as in_scope. No DNS: IPs are matched
+        directly; hostnames are matched against hostname rules only, so an unresolved host is not blindly
+        trusted. parse failure or no decision -> undecided (the client offers Deny only)."""
+        host = self._host_of(raw)
+        if not host:
+            return "undecided"
+        try:
+            identity = normalise_target(host)
+            if identity.is_ip:
+                return "in_scope" if policy.address_allowed(identity.canonical) else "out_of_scope"
+            return "in_scope" if policy.evaluate(identity).in_scope else "out_of_scope"
+        except Exception:
+            return "undecided"
 
     def _approval_policy(self) -> dict[str, Any]:
         """What runs without asking, read from config so the UI can show it (frontend Q4). The rule
@@ -133,10 +171,13 @@ class LiveService:
             pending = store.pending_approvals(task_id)
             last_event = self.app.db.query_one(
                 "SELECT MAX(id) AS m FROM offensive_events WHERE task_id = ?", (task_id,))
+            running = self.app.db.query_one(
+                "SELECT COUNT(*) AS n FROM offensive_intents WHERE task_id = ? AND state = 'running'", (task_id,))
             return {
                 **self._task_summary(task),
                 "plan": task.plan.to_dict(),
                 "pending_approvals": len(pending),
+                "running_intents": (running["n"] if running else 0) or 0,
                 "approval_policy": self._approval_policy(),
                 "graph_counts": {"nodes": len(graph["nodes"]), "edges": len(graph["edges"])},
                 "last_event_id": (last_event["m"] if last_event else None) or 0,
@@ -169,13 +210,21 @@ class LiveService:
                       "meta": self._r(e.get("meta", {}))} for e in g["edges"]]
             return {"nodes": nodes, "edges": edges}
 
+    @staticmethod
+    def _effect(itype: str) -> str:
+        spec = INTENT_TYPES.get(itype)
+        return spec.description if spec else ""
+
     def approvals(self, task_id: str) -> dict[str, Any]:
-        """Grouped, redacted view of pending approvals. Every member carries the task's scope tri-state
-        so the client can refuse Approve on anything not in_scope without re-deriving scope itself."""
+        """Grouped, redacted view of pending approvals. Each member carries the scope of its OWN action
+        target (G21) — an action aimed at a different/unregistered host is not shown as in_scope — plus
+        the action's `effect` (what the action type does), so the client never re-derives either."""
         with self._lock:
             store = self._store
             task = self._task_or_404(store, task_id)
-            scope = self._task_scope(task)
+            job_scope = self._task_scope(task)
+            eng = self._task_engagement(task)
+            policy = self.app.scope().policy(eng) if eng is not None else None
             pending = store.pending_approvals(task_id)
             groups: dict[tuple, list] = {}
             for i in pending:
@@ -190,14 +239,20 @@ class LiveService:
                     chunk = members[chunk_start:chunk_start + cap]
                     out.append({
                         "type": itype, "risk": risk, "steps_to_approve": _steps(risk),
-                        "groupable": cap > 1, "count": len(chunk),
+                        "effect": self._effect(itype), "groupable": cap > 1, "count": len(chunk),
                         "members": [{"intent_id": m.id, "target": self._redactor.text(m.target),
-                                     "scope": scope,
+                                     "scope": self._action_scope(policy, m.target) if policy else "undecided",
                                      "confidence": m.confidence, "rationale": self._redactor.text(m.rationale or ""),
                                      "payload": self._r(m.payload)} for m in chunk],
                     })
             out.sort(key=lambda g: (-_steps(g["risk"]), g["type"]))
-            return {"groups": out, "pending_total": len(pending), "scope": scope}
+            return {"groups": out, "pending_total": len(pending), "job_scope": job_scope}
+
+    def policy(self) -> dict[str, Any]:
+        """Approval policy without a task (G23), so the start form can preview what each mode auto-runs."""
+        with self._lock:
+            return {"approval_policy": self._approval_policy(), "modes": list(_MODES),
+                    "risk_order": list(_STEPS.keys())}
 
     def decisions(self, task_id: str) -> dict[str, Any]:
         """Recorded decisions for this task, newest-recorded last (frontend Q9): after a lost reply the

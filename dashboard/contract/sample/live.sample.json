@@ -46,7 +46,8 @@
       "current": "SG-2",
       "version": 3
     },
-    "pending_approvals": 2,
+    "pending_approvals": 3,
+    "running_intents": 0,
     "approval_policy": {
       "assisted": "all",
       "semi_auto_gated_risks": ["intrusive", "destructive"],
@@ -56,16 +57,26 @@
     "last_event_id": 42
   },
 
+  "GET /api/policy": {
+    "approval_policy": {
+      "assisted": "all",
+      "semi_auto_gated_risks": ["intrusive", "destructive"],
+      "auto_gated_risks": ["intrusive", "destructive"]
+    },
+    "modes": ["assisted", "semi_auto", "auto"],
+    "risk_order": ["passive", "active_safe", "active_noisy", "intrusive", "destructive"]
+  },
+
   "GET /api/tasks/{id}/events?after=38": {
     "events": [
       { "id": 39, "ts": "2026-12-13T09:07:01Z", "level": "info", "event": "intent.completed",
         "message": "http probe of /.git/ returned 200", "intent_id": "I-0006", "context": {} },
-      { "id": 40, "ts": "2026-12-13T09:07:02Z", "level": "info", "event": "intent.proposed",
-        "message": "fetch /.git/config", "intent_id": "I-0007", "context": {} },
+      { "id": 40, "ts": "2026-12-13T09:07:02Z", "level": "warning", "event": "intent.pending_approval",
+        "message": "awaiting approval: active_noisy http_probe", "intent_id": "I-0007", "context": {} },
       { "id": 41, "ts": "2026-12-13T09:07:02Z", "level": "warning", "event": "intent.pending_approval",
-        "message": "awaiting approval: active_noisy", "intent_id": "I-0007", "context": {} },
+        "message": "awaiting approval: active_noisy http_probe", "intent_id": "I-0008", "context": {} },
       { "id": 42, "ts": "2026-12-13T09:07:02Z", "level": "warning", "event": "intent.pending_approval",
-        "message": "awaiting approval: active_noisy", "intent_id": "I-0008", "context": {} }
+        "message": "awaiting approval: active_noisy http_probe", "intent_id": "I-0009", "context": {} }
     ],
     "cursor": 42
   },
@@ -86,26 +97,31 @@
     ]
   },
 
+  "_approvals_comment": "The grouping key is type+risk+payload (NOT target), so identical probes against different hosts form ONE group; scope is PER MEMBER (its own target). Here two hosts are in the engagement and one (10.200.0.9) is not — the client offers Approve only on the in_scope members.",
   "GET /api/tasks/{id}/approvals": {
     "groups": [
       {
-        "type": "http_fetch",
+        "type": "http_probe",
         "risk": "active_noisy",
         "steps_to_approve": 2,
+        "effect": "active noisy: benign HTTP probe of a path; may be logged or rate-limited",
         "groupable": true,
-        "count": 2,
+        "count": 3,
         "members": [
-          { "intent_id": "I-0007", "target": "http://10.10.11.42/.git/config", "scope": "in_scope",
-            "confidence": "medium", "rationale": "git config may reveal remotes and paths",
-            "payload": { "method": "GET", "path": "/.git/config" } },
-          { "intent_id": "I-0008", "target": "http://10.10.11.42/.git/HEAD", "scope": "in_scope",
-            "confidence": "medium", "rationale": "confirm the repo layout",
-            "payload": { "method": "GET", "path": "/.git/HEAD" } }
+          { "intent_id": "I-0007", "target": "http://10.10.11.42/", "scope": "in_scope",
+            "confidence": "medium", "rationale": "probe root for the app banner",
+            "payload": { "method": "GET", "path": "/" } },
+          { "intent_id": "I-0008", "target": "http://10.10.11.58/", "scope": "in_scope",
+            "confidence": "medium", "rationale": "probe root for the app banner",
+            "payload": { "method": "GET", "path": "/" } },
+          { "intent_id": "I-0009", "target": "http://10.200.0.9/", "scope": "out_of_scope",
+            "confidence": "low", "rationale": "redirect target seen in a response",
+            "payload": { "method": "GET", "path": "/" } }
         ]
       }
     ],
-    "pending_total": 2,
-    "scope": "in_scope"
+    "pending_total": 3,
+    "job_scope": "in_scope"
   },
 
   "GET /api/tasks/{id}/decisions": {

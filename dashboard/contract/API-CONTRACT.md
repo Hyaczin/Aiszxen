@@ -261,10 +261,11 @@ text/payloads are redacted. A full worked example of every live shape is in **`.
 ### Read model
 - `GET /api/tasks[?engagement=&target=]` → `{ "tasks": [ <summary> ] }`. **summary** = `{ task_id,
   target, goal, objective, mode, phase, status, scope, stop_requested, stop_reason, started_at,
-  ended_at, stats, active }`. `scope` is the task's engagement-target scope; every pending action
-  inherits it. `stats` is a free-form object of engine counters (treat keys as optional).
-- `GET /api/tasks/{id}` → the summary **plus** `plan`, `pending_approvals` (count), `approval_policy`,
-  `graph_counts` `{nodes, edges}`, `last_event_id` (poll cursor).
+  ended_at, stats, active }`. `scope` is the task's engagement-target scope (per-action scope is on each
+  approval member; see `/approvals`). `stats` is a free-form object of engine counters (optional keys).
+- `GET /api/tasks/{id}` → the summary **plus** `plan`, `pending_approvals` (count), `running_intents`
+  (count of actions currently executing, G24/G25), `approval_policy`, `graph_counts` `{nodes, edges}`,
+  `last_event_id` (poll cursor).
   - **plan** = `{ subgoals: [ { id, label, status, rationale } ], current: <id|null>, version: <int> }`;
     subgoal `status`: `pending | active | done | abandoned`.
   - **approval_policy** = `{ assisted: "all"|"none", semi_auto_gated_risks: [risk], auto_gated_risks:
@@ -272,6 +273,8 @@ text/payloads are redacted. A full worked example of every live shape is in **`.
     `"all"`; under `semi_auto` the risks in `semi_auto_gated_risks` stay gated (others auto-run); under
     `auto` the risks in `auto_gated_risks` stay gated. In practice intrusive/destructive always surface
     for approval (other `allow_*` config independently permits a type at all).
+- `GET /api/policy` → `{ approval_policy, modes: [mode], risk_order: [risk] }` — the same policy
+  **without a task** (G23), so the start form can preview what each mode runs without asking.
 - `GET /api/tasks/{id}/events?after=<id>&limit=<=500` → `{ "events": [ { id, ts, level, event, message,
   intent_id, context } ], "cursor": <id> }`. `id` is a monotonic integer; poll with `after = cursor`.
   `intent_id` may be null; `context` is a small object (e.g. `{actor, note}` on `approval.*`).
@@ -279,15 +282,22 @@ text/payloads are redacted. A full worked example of every live shape is in **`.
   [ { src, dst, relation, meta } ] }`. An intent node's `ref_id` is the `intent_id`; node `id` is like
   `intent:<id>`, `asset:<kind>:<key>`, `goal:<task_id>`. Edges reference node `id`s.
 - `GET /api/tasks/{id}/approvals` → grouped view: `{ "groups": [ { type, risk, steps_to_approve,
-  groupable, count, members:[{ intent_id, target, scope, confidence, rationale, payload }] } ],
-  "pending_total", "scope" }`.
+  effect, groupable, count, members:[{ intent_id, target, scope, confidence, rationale, payload }] } ],
+  "pending_total", "job_scope" }`.
   - `payload` is an **object** (typed action parameters), not a string. `target` is a free string
     identifying the action's target — it may be a canonical engagement target, a `host:port`, or a URL.
-    Each member also carries `scope` (the task's tri-state) so you can refuse Approve on anything not
-    `in_scope` without re-deriving scope (frontend Q8).
+  - **`members[].scope` is the scope of that action's OWN target** (G21), evaluated against the
+    engagement's scope policy — so an action aimed at a different or unregistered host reads
+    `out_of_scope`/`undecided` even though the job is in scope. Refuse Approve on anything not
+    `in_scope`. The top-level **`job_scope`** is the run's engagement-target scope (renamed from
+    `scope` to avoid confusion with per-action scope). Hostname targets are matched against hostname
+    rules only (no DNS in the request); an undecidable host is `undecided`, never silently trusted.
+  - **`effect`** is a short description of what the action type does (G24), from the engine's intent-type
+    registry — use it to tell the operator the expected effect without decoding the payload.
   - Groups split at the risk cap (passive/active_safe ≤20, active_noisy ≤10; intrusive/destructive/
     unknown never grouped). **One `groups[]` entry guarantees the SAME true payload for every member**
-    (grouping key = type + risk + payload), and `decide` re-checks that exact guarantee (Q7).
+    (grouping key = type + risk + payload), and `decide` re-checks that exact guarantee (Q7). Members of
+    one group therefore share a payload and differ only by `target` (and so possibly by per-member scope).
   - **Replaced / expired requests:** `/approvals` is the authoritative set awaiting a decision. Each
     `intent_id` is immutable; a changed action supersedes the old intent (it leaves pending) and issues
     a NEW id. Reconcile cards against each poll — an id no longer present was superseded or decided;
@@ -322,6 +332,16 @@ Human-tier intents park at `waiting_approval`; the operator decides, then the ru
   `"stopped"` if the task was parked at `waiting_approval`/`created` (finalised immediately: open/
   waiting intents are cancelled). Poll the task until `status` is terminal. 404 unknown; **409** if
   already terminal. While stopping, `decide` is refused (409) — approved-but-unstarted actions do not run.
+
+**Decision / stop semantics (G24/G25):**
+- **Effect of a denial:** a denied intent is terminal — it never runs; the run resumes and continues
+  with the remaining actions. Denial is per intent (or per validated group), never cascading.
+- **Expiry:** pending approvals **do not expire on a timer**. One leaves `pending` only when decided or
+  when the engine supersedes it (a changed action → new id). So there is no approval deadline to show.
+- **Stop time / requester:** the request is captured in the event log as `task.stop_requested` (its
+  `ts` is the time; the `reason`/message names the requester when stop came from the dashboard), and the
+  task summary carries `stop_requested` + `stop_reason`. Read the stop time from that event.
+- **Running actions:** `GET /api/tasks/{id}` carries `running_intents` (count currently executing).
 
 ## Explicitly NOT in this phase (will 404 / not exist yet)
 
