@@ -159,7 +159,7 @@ def _manage_routes(manage: ManageService) -> list[tuple[re.Pattern, Callable[...
 
 def make_handler(svc: DashboardService, live: LiveService, manage: ManageService,
                  static_dir: Path | None,
-                 *, dev_cors: bool, actor: str = "operator") -> type[BaseHTTPRequestHandler]:
+                 *, actor: str = "operator") -> type[BaseHTTPRequestHandler]:
     routes = _routes(svc) + _live_routes(live)
     post_routes = [
         (re.compile(rf"^/api/tasks/{_TASK}/stop$"),
@@ -181,18 +181,15 @@ def make_handler(svc: DashboardService, live: LiveService, manage: ManageService
         protocol_version = "HTTP/1.1"
 
         # -- plumbing -------------------------------------------------------
-        def _cors(self) -> None:
-            if dev_cors:
-                self.send_header("Access-Control-Allow-Origin", "*")
-                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-                self.send_header("Access-Control-Allow-Headers", "Content-Type")
-
+        # No CORS headers are ever sent: the dashboard is same-origin (the built app is served from this
+        # same server, and the dev setup proxies through Vite so requests arrive same-origin). Without a
+        # cross-origin allowance, no other site can read a response. There is deliberately no permissive
+        # dev-CORS mode: it would let any page both drive and read the local API (the S3 hole).
         def _send_json(self, status: int, payload: Any) -> None:
             body = json.dumps(payload).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
-            self._cors()
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
@@ -201,7 +198,6 @@ def make_handler(svc: DashboardService, live: LiveService, manage: ManageService
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
-            self._cors()
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(body)
@@ -219,15 +215,13 @@ def make_handler(svc: DashboardService, live: LiveService, manage: ManageService
                 self.close_connection = True
                 self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden", "detail": "Host not allowed"})
                 return False
-            # Cross-origin (CSRF) is refused in production. With --dev-cors the operator has opted into
-            # permissiveness for the Vite proxy (which keeps the dev Origin while rewriting Host).
-            if not dev_cors:
-                origin = (self.headers.get("Origin") or "").strip()
-                if origin and not _origin_is_self(origin, self.server.server_address[1]):
-                    self.close_connection = True
-                    self._send_json(HTTPStatus.FORBIDDEN,
-                                    {"error": "forbidden", "detail": "cross-origin request refused"})
-                    return False
+            # Cross-origin (CSRF) is always refused: a present Origin must name this same server.
+            origin = (self.headers.get("Origin") or "").strip()
+            if origin and not _origin_is_self(origin, self.server.server_address[1]):
+                self.close_connection = True
+                self._send_json(HTTPStatus.FORBIDDEN,
+                                {"error": "forbidden", "detail": "cross-origin request refused"})
+                return False
             if self.command == "POST":
                 try:
                     length = int(self.headers.get("Content-Length") or 0)
@@ -242,8 +236,8 @@ def make_handler(svc: DashboardService, live: LiveService, manage: ManageService
             return True
 
         def do_OPTIONS(self) -> None:  # noqa: N802
+            # No CORS headers: a cross-origin preflight gets no allowance, so the browser blocks the call.
             self.send_response(HTTPStatus.NO_CONTENT)
-            self._cors()
             self.end_headers()
 
         def do_HEAD(self) -> None:  # noqa: N802
@@ -341,7 +335,7 @@ def _content_type(path: Path) -> str:
 
 
 def serve(app: AppContext, *, host: str = "127.0.0.1", port: int = 8787,
-          static_dir: Path | None = None, dev_cors: bool = False) -> ThreadingHTTPServer:
+          static_dir: Path | None = None) -> ThreadingHTTPServer:
     """Build and return a running-capable server. Caller invokes serve_forever().
 
     Threaded so a browser's idle keep-alive/preconnect sockets cannot starve real requests (a plain
@@ -352,7 +346,7 @@ def serve(app: AppContext, *, host: str = "127.0.0.1", port: int = 8787,
     svc = DashboardService(app, lock=db_lock)
     live = LiveService(app, lock=db_lock)
     manage = ManageService(app, lock=db_lock)
-    handler = make_handler(svc, live, manage, static_dir, dev_cors=dev_cors, actor=app.actor)
+    handler = make_handler(svc, live, manage, static_dir, actor=app.actor)
     httpd = ThreadingHTTPServer((host, port), handler)
     httpd.daemon_threads = True  # don't let lingering handler threads block interpreter shutdown
     return httpd

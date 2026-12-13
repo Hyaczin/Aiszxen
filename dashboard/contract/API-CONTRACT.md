@@ -425,9 +425,9 @@ target, archived engagement, bad value). All writes serialise on the server's sh
 - Unknown-target or unknown-engagement: `404` with `{ "error": "not_found" }`.
 - The frontend must tolerate any section being empty (e.g. a target with no findings, no web,
   no services) — the sample covers the populated case; also test the empty case.
-- **Request guard (S1).** The server refuses DNS-rebinding and cross-site requests on every route:
-  a `Host` header that is not an IP literal or `localhost` → `403`; in production, a present `Origin`
-  that is not this same server (its own host+port) → `403`; a POST whose body is not
-  `application/json` → `415`. The same-origin app meets all three automatically (relative `/api`
-  paths, `Content-Type: application/json`). In dev, the Vite proxy's cross-origin `Origin` is allowed
-  only because the server was started with `--dev-cors`; never rely on that in production.
+- **Request guard (S1/S3).** The server refuses DNS-rebinding and cross-site requests on every route:
+  a `Host` header that is not an IP literal or `localhost` → `403`; a present `Origin` that is not this
+  same server (its own host+port) → `403`; a POST whose body is not `application/json` → `415`. The
+  same-origin app meets all three automatically (relative `/api` paths, `Content-Type: application/json`).
+  No CORS headers are ever sent and there is no cross-origin dev mode, so no other site can read a
+  response or drive the API. The dev setup reaches the backend through the Vite proxy (same-origin).

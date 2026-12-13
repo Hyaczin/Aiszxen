@@ -767,3 +767,18 @@ def test_engagement_detail_exposes_scope_and_editable_fields(svc):
     includes = detail["scope"]["includes"]
     assert any(r["value"] == "10.129.0.0/16" and r["action"] == "include" for r in includes)
     assert detail["scope"]["excludes"] == []
+
+
+# -- S3: no permissive cross-origin mode (dev-cors removed) ------------------
+
+def test_http_rejects_cross_origin_get(app):
+    # A same-origin GET sends no Origin; a cross-origin page's fetch does. There is no dev-cors
+    # escape hatch any more, so such a read is refused (it used to be allowed with ACAO: *).
+    httpd = serve(app, host="127.0.0.1", port=0)
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        status, body = _serve_one(httpd, f"{base}/api/engagements",
+                                  headers={"Origin": "https://evil.example"})
+        assert status == 403 and body["error"] == "forbidden"
+    finally:
+        httpd.server_close()
