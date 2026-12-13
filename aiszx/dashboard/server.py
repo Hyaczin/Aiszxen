@@ -55,7 +55,7 @@ from typing import Any, Callable
 from aiszx.app import AppContext
 from aiszx.dashboard.live import LiveConflict, LiveNotFound, LiveService
 from aiszx.dashboard.manage import ManageService
-from aiszx.dashboard.service import DashboardService, NotFound
+from aiszx.dashboard.service import Conflict, DashboardService, NotFound
 
 _ENG = r"(?P<slug>[^/]+)"
 _TGT = r"(?P<target>[^/]+)"
@@ -306,7 +306,7 @@ def make_handler(svc: DashboardService, live: LiveService, manage: ManageService
                 self._send_json(HTTPStatus.OK, call(*args))
             except (NotFound, LiveNotFound):
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
-            except LiveConflict as exc:
+            except (LiveConflict, Conflict) as exc:
                 self._send_json(HTTPStatus.CONFLICT, {"error": "conflict", "detail": str(exc)})
             except Exception as exc:  # never leak a stack trace to the browser
                 self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR,

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from aiszx.app import AppContext
-from aiszx.dashboard.service import DashboardService, NotFound
+from aiszx.dashboard.service import Conflict, DashboardService, NotFound
 from aiszx.dashboard.live import ALWAYS_GATED_RISKS, LiveService, LiveConflict, LiveNotFound
 from aiszx.dashboard.manage import ManageService
 from aiszx.dashboard.server import serve
@@ -848,6 +848,42 @@ def test_target_compare_returns_redacted_dict(svc, app):
     _add_execution(app, "COMPLETED")
     out = svc.target_compare("default", TARGET)
     assert out["target"] == TARGET and out["engagement"] == "default"
+
+
+def test_target_compare_unknown_run_is_not_found(svc, app):
+    """B2: a named run that does not exist is a 404 (NotFound), not a 500."""
+    _add_execution(app, "COMPLETED")
+    with pytest.raises(NotFound):
+        svc.target_compare("default", TARGET, from_run="no-such-run", to_run="nope-either")
+
+
+def test_target_compare_one_of_from_to_is_conflict(svc, app):
+    """B2: supplying only one of from/to (both or neither required) is a 409 (Conflict), not a 500."""
+    _add_execution(app, "COMPLETED")
+    with pytest.raises(Conflict):
+        svc.target_compare("default", TARGET, from_run="R-COMPLETED")
+
+
+def test_http_compare_bad_run_maps_to_status(app):
+    """B2 over HTTP: unknown run -> 404, one-of-from/to -> 409 (never 500)."""
+    _add_execution(app, "COMPLETED")
+    httpd = serve(app, host="127.0.0.1", port=0)
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        status, _ = _serve_one(httpd, f"{base}/api/engagements/default/targets/{TARGET}/compare?from=x&to=y")
+        assert status == 404
+        status, body = _serve_one(httpd, f"{base}/api/engagements/default/targets/{TARGET}/compare?from=R-COMPLETED")
+        assert status == 409 and body["error"] == "conflict"
+    finally:
+        httpd.server_close()
+
+
+def test_report_hint_names_engagement_and_data_dir(svc, app):
+    """B1: generate_hint names -e <slug>, and --data-dir because the test app serves a non-default dir."""
+    hint = svc.report_location("default", TARGET)["generate_hint"]
+    assert "-e default" in hint
+    assert f"report {TARGET}" in hint
+    assert "--data-dir" in hint  # app fixture runs on an explicit (non-default) data dir
 
 
 def test_http_mark_finding_endpoint(app):

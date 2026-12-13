@@ -211,16 +211,59 @@ the reveal flow). `404` if the run id is unknown for the target.
 
 ### `GET /api/engagements/{slug}/targets/{target}/compare[?from=&to=]` — run-to-run diff
 Mirrors `report compare`, but **read-only**: it does not write a compare artifact to disk. Without
-`from`/`to` it compares the two most recent runs per category. The whole diff (ports, services, web,
-findings) is redacted. Shape follows the engine's comparator plus `{ engagement, target }`; each
-category carries `compared` (bool) and, when false, a `reason`.
+`from`/`to` it compares the two most recent runs per category (`mode: "latest"`); with both it compares
+those two explicitly (`mode: "explicit"`), ordering them oldest→newest by start time. The whole diff is
+redacted. A full worked example is in **`./sample/compare.sample.json`** (ports compared with one port
+opened and one closed; services/web/findings not compared). Shape (G30):
+
+```jsonc
+{
+  "engagement": "...", "target": "...",
+  "mode": "latest" | "explicit",
+  "categories": {
+    // A category is COMPARED only when two runs each have that category's data. Each run reference is
+    // { run_id, command, profile, started_at }.
+    "ports": { "compared": true, "from": {run}, "to": {run},
+               "opened":  [ { protocol, port, state } ],   // open in `to`, not in `from`
+               "closed":  [ { protocol, port, state } ],   // open in `from`, not in `to`
+               "state_changed": [ { protocol, port, before, after } ],
+               "protocols": ["tcp" | "udp"], "notes": [string] },
+    "services": { "compared": true, "from": {run}, "to": {run},
+                  "new": [...], "removed": [...], "changed": [...], "notes": [string] },
+    "web": { "compared": true, "from": {run}, "to": {run},
+             "endpoints_new": [...], "endpoints_removed": [...], "endpoints_changed": [...],
+             "technologies_new": [...], "technologies_removed": [...], "technologies_changed": [...],
+             "resources_new": [...], "resources_removed": [...], "notes": [string] },
+    "findings": { "compared": true, "from": {run}, "to": {run},
+                  "new": [...], "not_reproduced": [...], "changed": [...] },
+    // When a category cannot be compared it carries ONLY a reason, never partial diff arrays:
+    "<category>": { "compared": false, "reason": "only 0 run(s) with service identification; nothing to compare yet" }
+  },
+  "summary": {
+    "counts": { "ports.opened": 1, "ports.closed": 1, ... },  // flat <category>.<key> → count, compared categories only
+    "lines": ["1 newly open port(s)", ...],                   // human summary, empty when nothing changed
+    "compared": ["ports"],                                    // which categories were compared
+    "no_changes": false                                       // true iff something was compared but every diff is empty
+  }
+}
+```
+
+A category is **not compared** when fewer than two runs carry its data (`reason` begins `"only N run(s) with …"`),
+or — in explicit mode — when a named run lacks that category (`reason`: `"run(s) <id> have no …"`). `notes` warns
+of coverage caveats (a protocol scanned in only one run, differing profiles, incomplete units). **Errors:** an
+unknown `from`/`to` run id → `404`; supplying only one of `from`/`to` (both or neither required) → `409`.
 
 ### `GET /api/engagements/{slug}/targets/{target}/report/location` — where report files live
 `{ engagement, target, directory, consolidated_enabled, exists, files: [ { name, format, size,
 modified } ], generate_hint }`. The dashboard does **not** generate reports (export is CLI-only); this
 read-only endpoint tells the operator **where** the CLI writes a target's reports — the stable
 `consolidated/` latest-view directory — and lists any report files already there (no contents).
-`generate_hint` is the CLI command to produce them. Report files are the sanitised deliverable
+`generate_hint` is the exact CLI command to produce them, shown verbatim — it names the engagement
+(`-e <slug>`) always, and prepends `--data-dir <path>` whenever the dashboard is serving a **non-default**
+data directory, so pasting the hint reaches the **same** workspace the dashboard reads rather than a fresh
+default one (B1). Shape: `python3 pentest.py [--data-dir <path>] -e <slug> report <target>`. `directory` is
+an **absolute** path and is always present (even when `exists` is false and `files` is empty — the dir is
+created on first report). `format` ∈ `markdown | html | json`. Report files are the sanitised deliverable
 (`report.md`/`.html`/`.json`), so their names and this workspace path are safe to show — it is the
 operator's own machine, and the CLI prints the same path. Show it in the UI (e.g. the console/output
 area) so the browser surfaces the location the way the terminal does.
@@ -271,6 +314,26 @@ G15–G19 (found during the read-only frontend build) are **fixed** in the contr
 - **G20** `checked` (per-target and `checked_targets`) means **at least one completed run** — one
   definition everywhere; failed-only / still-running targets are not checked. The engine stores run
   status uppercase (`COMPLETED`); the server lower-cases it in `last_run.status`.
+
+G30–G33 (found during the phase-2 frontend build) are **fixed** in the contract above and the samples:
+- **G30** the full `/compare` response is documented above and in `./sample/compare.sample.json`
+  (generated from seeded data, not hand-written): `mode`, per-category `compared`/diff/`reason`, and the
+  flat `summary`. A not-compared category carries only a `reason` — never partial diff arrays.
+- **G31** `mark`: an omitted/blank `note` is kept (`COALESCE`); `"clear"` drops only the classification;
+  `finding_id` is globally unique, so the mark path carries no engagement/target.
+- **G32** `history`/`history/{run_id}`: unit `state` ∈ `PENDING | RUNNING | COMPLETED | FAILED | SKIPPED |
+  INTERRUPTED | RECOVERY_REQUIRED`; `modules` is a list of module-id strings; `duration_s` may be `null`;
+  run `status` is lower-cased (same convention as `last_run.status`).
+- **G33** `/report/location`: `directory` is **absolute** and always present (even when `exists` is
+  false); report file names come from the engine as `report.<ext>`; `generate_hint` is the exact,
+  copy-pasteable CLI command (see B1 above).
+
+**Bugs found in review and fixed (B1/B2):**
+- **B1** `/report/location` `generate_hint` now includes `-e <slug>` always and `--data-dir <path>` when
+  the served data directory is non-default, so the hint reaches the same workspace (it previously named
+  neither and could point the CLI at a different default workspace).
+- **B2** `/compare` now answers `404` for an unknown run id (was `500`) and `409` when only one of
+  `from`/`to` is supplied (was `500`).
 
 ## Live phase (implemented; polling, not SSE)
 
@@ -446,6 +509,10 @@ target, archived engagement, bad value). All writes serialise on the server's sh
   | requires_manual_validation`, or `"clear"` to drop the analyst override (then
   `effective_classification` falls back to the rule's own classification). The analyst decision is
   kept across re-assessments. `409` on an unknown classification; `404` on an unknown finding.
+  - **`note` (G31):** omitting `note`, or sending it as `""`/blank, **keeps** any existing note
+    (`COALESCE`, matching the CLI) — it is never silently wiped. `"clear"` drops only the classification
+    override; it leaves the note untouched. `finding_id` is **globally unique** (a primary key), so no
+    engagement/target appears in the path — the id alone identifies the finding.
 
 ## Explicitly NOT in this phase (will 404 / not exist yet)
 

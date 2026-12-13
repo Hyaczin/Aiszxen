@@ -9,13 +9,17 @@ timestamps — never tool output — so they are safe without a report build.
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import threading
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from aiszx.app import AppContext
 from aiszx.assessment.coverage import duration_seconds
 from aiszx.core.errors import AiszxError
+from aiszx.core.paths import APP_NAME, xdg_data_home
 from aiszx.core.timeutil import iso
 from aiszx.orchestrator.state import ExecutionStore
 from aiszx.reporting.builder import ReportBuilder
@@ -28,6 +32,13 @@ _ZERO_SEV = {s: 0 for s in SEVERITIES}
 
 class NotFound(AiszxError):
     """Requested engagement or target does not exist."""
+
+
+class Conflict(AiszxError):
+    """The request is understood but cannot be served as asked (maps to HTTP 409).
+
+    Defined here, not imported from live.py, because live.py imports this module; reusing
+    LiveConflict would be an import cycle. The server maps both to 409 identically."""
 
 
 def _zero_sev() -> dict[str, int]:
@@ -364,6 +375,12 @@ class DashboardService:
             target = self._target(eng, target_raw)
             try:
                 result = Comparator(self.app.db, target.id).compare(from_run, to_run)
+            except LookupError as exc:
+                # an unknown run id was named
+                raise NotFound(str(exc)) from exc
+            except ValueError as exc:
+                # only one of from/to was given (give both, or neither)
+                raise Conflict(str(exc)) from exc
             except AiszxError as exc:
                 raise NotFound(str(exc)) from exc
             result = {"engagement": eng.slug, "target": target.canonical, **result}
@@ -398,5 +415,17 @@ class DashboardService:
                 "exists": directory.is_dir(),
                 "files": files,
                 # The dashboard does not generate reports; this is how to produce them from the terminal.
-                "generate_hint": f"python pentest.py report {target.canonical}",
+                "generate_hint": self._report_hint(eng.slug, target.canonical),
             }
+
+    def _report_hint(self, slug: str, target: str) -> str:
+        """The exact CLI command that writes this target's report. Names the engagement (-e) always,
+        and --data-dir whenever the dashboard is serving a non-default data directory, so copy-pasting
+        the hint reaches the same workspace the dashboard is reading — not a fresh default one."""
+        default_data = (xdg_data_home(os.environ) / APP_NAME).resolve()
+        active_data = Path(self.app.config.data_dir).resolve()
+        parts = ["python3", "pentest.py"]
+        if active_data != default_data:
+            parts += ["--data-dir", shlex.quote(str(active_data))]
+        parts += ["-e", shlex.quote(slug), "report", shlex.quote(target)]
+        return " ".join(parts)

@@ -1,0 +1,68 @@
+{
+  "engagement": "acme-q4",
+  "target": "198.51.100.37",
+  "mode": "latest",
+  "categories": {
+    "ports": {
+      "compared": true,
+      "from": {
+        "run_id": "2026-12-05_090000",
+        "command": "recon",
+        "profile": "standard",
+        "started_at": "2026-12-05T09:00:00Z"
+      },
+      "to": {
+        "run_id": "2026-12-11_142500",
+        "command": "recon",
+        "profile": "standard",
+        "started_at": "2026-12-11T14:25:00Z"
+      },
+      "opened": [
+        {
+          "protocol": "tcp",
+          "port": 443,
+          "state": "open"
+        }
+      ],
+      "closed": [
+        {
+          "protocol": "tcp",
+          "port": 80,
+          "state": "open"
+        }
+      ],
+      "state_changed": [],
+      "protocols": [
+        "tcp"
+      ],
+      "notes": []
+    },
+    "services": {
+      "compared": false,
+      "reason": "only 0 run(s) with service identification; nothing to compare yet"
+    },
+    "web": {
+      "compared": false,
+      "reason": "only 0 run(s) with web enumeration; nothing to compare yet"
+    },
+    "findings": {
+      "compared": false,
+      "reason": "only 0 run(s) with assessment; nothing to compare yet"
+    }
+  },
+  "summary": {
+    "counts": {
+      "ports.opened": 1,
+      "ports.closed": 1,
+      "ports.state_changed": 0
+    },
+    "lines": [
+      "1 newly open port(s)",
+      "1 port(s) no longer open"
+    ],
+    "compared": [
+      "ports"
+    ],
+    "no_changes": false
+  }
+}
