@@ -1,0 +1,467 @@
+"""Read-only dashboard API: data-access layer and the stdlib HTTP server."""
+
+from __future__ import annotations
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+
+from aiszx.app import AppContext
+from aiszx.dashboard.service import DashboardService, NotFound
+from aiszx.dashboard.live import ALWAYS_GATED_RISKS, LiveService, LiveConflict, LiveNotFound
+from aiszx.dashboard.server import serve
+from aiszx.offensive.store import OffensiveStore
+from aiszx.offensive.models import INTENT_TYPES, IntentCandidate
+from aiszx.offensive.validator import IntentValidator
+from aiszx.dashboard.runmanager import RunManager
+
+pytest.importorskip("jinja2")
+
+TARGET = "10.129.73.247"
+
+
+@pytest.fixture
+def app(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    ctx = AppContext.create(data_dir=tmp_path / "data", config_dir=tmp_path / "cfg")
+    ctx.layout.ensure_data_dir()
+    # Cross-thread like the real `dashboard` command: the server is threaded and serialises DB
+    # access with one lock, so handler threads may touch the connection the fixture created.
+    ctx.open_db(migrate_schema=True, allow_cross_thread=True)
+    eng, _ = ctx.engagements().ensure("default")
+    ctx.scope().add(eng, "10.129.0.0/16")
+    ctx.targets().add("default", TARGET)
+    yield ctx
+    ctx.close()
+
+
+@pytest.fixture
+def svc(app) -> DashboardService:
+    return DashboardService(app)
+
+
+# -- data-access layer ------------------------------------------------------
+
+def test_overview_lists_engagement_with_zeroed_severities(svc):
+    ov = svc.overview()
+    assert len(ov["engagements"]) == 1
+    e = ov["engagements"][0]
+    assert e["slug"] == "default"
+    assert e["targets"] == 1
+    assert e["checked_targets"] == 0  # no runs yet
+    assert e["open_findings_by_severity"] == {"info": 0, "low": 0, "medium": 0, "high": 0, "critical": 0}
+    assert e["last_activity"] is None  # no runs yet
+
+
+def test_engagement_detail_scope_and_no_runs(svc):
+    detail = svc.engagement_detail("default")
+    assert detail["slug"] == "default"
+    assert len(detail["targets"]) == 1
+    t = detail["targets"][0]
+    assert t["canonical"] == TARGET
+    assert t["scope"] == "in_scope"
+    assert t["checked"] is False  # no runs yet
+    assert t["last_run"] is None
+    assert detail["recent_runs"] == []
+    assert detail["coverage_summary"] == {"open": 0, "total": 0}
+
+
+def _add_execution(app, status: str) -> None:
+    eng = app.engagements().find("default")
+    target = app.targets().find(eng, TARGET)
+    app.db.conn.execute(
+        "INSERT INTO executions (id, run_id, engagement_id, target_id, command, profile, status,"
+        " config_fingerprint, config_snapshot, framework_version, workspace_path, started_at, ended_at)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (f"X-{status}", f"R-{status}", eng.id, target.id, "full", "default", status,
+         "fp", "{}", "0", f"runs/R-{status}", "2026-12-12T00:00:00Z",
+         None if status == "RUNNING" else "2026-12-12T00:10:00Z"))
+
+
+def test_checked_requires_completed_run_not_just_any_run(svc, app):
+    """G20: one definition of checked everywhere — a COMPLETED run, not a failed or running one."""
+    _add_execution(app, "FAILED")
+    _add_execution(app, "RUNNING")
+    assert svc.overview()["engagements"][0]["checked_targets"] == 0
+    assert svc.engagement_detail("default")["targets"][0]["checked"] is False
+    assert svc.target_report("default", TARGET)["target"]["checked"] is False
+    _add_execution(app, "COMPLETED")
+    assert svc.overview()["engagements"][0]["checked_targets"] == 1
+    assert svc.engagement_detail("default")["targets"][0]["checked"] is True
+    assert svc.target_report("default", TARGET)["target"]["checked"] is True
+
+
+def test_unknown_engagement_raises_not_found(svc):
+    with pytest.raises(NotFound):
+        svc.engagement_detail("does-not-exist")
+
+
+def test_unknown_target_raises_not_found(svc):
+    with pytest.raises(NotFound):
+        svc.target_report("default", "10.0.0.254")
+
+
+def test_target_report_has_contract_sections_and_scope_state(svc):
+    rep = svc.target_report("default", TARGET)
+    for key in ("schema_version", "meta", "scope", "target", "ports", "services",
+                "findings", "scales", "coverage", "summary"):
+        assert key in rep, f"missing contract section {key!r}"
+    assert rep["scope"]["state"] == "in_scope"
+    # every port entry is enriched with the tri-state scope and a checked flag
+    for p in rep["ports"]["entries"]:
+        assert p["scope"] in ("in_scope", "out_of_scope", "undecided")
+        assert isinstance(p["checked"], bool)
+
+
+def test_target_findings_filters_and_matrix(svc):
+    res = svc.target_findings("default", TARGET, {})
+    assert res["open_count"] == 0
+    assert res["findings"] == []
+    # scales.matrix is a list of per-severity rows (critical -> info), each with confidence columns
+    assert isinstance(res["matrix"], list)
+    assert {row["severity"] for row in res["matrix"]} == {"info", "low", "medium", "high", "critical"}
+
+
+def test_target_evidence_splits_report_from_raw(svc):
+    ev = svc.target_evidence("default", TARGET)
+    assert ev["from_report"] == []
+    assert ev["raw_files"] == []  # nothing captured yet, but both keys are always present
+
+
+def test_hide_raw_paths_strips_names_to_counts():
+    """Raw file names (which may themselves be secret) never reach the browser before reveal."""
+    model = {
+        "findings": {
+            "groups": [{"entries": [
+                {"id": "F-1", "evidence": [{"run_id": "R1", "files": ["enum/web/git-probe.txt", "a.txt"]}]}]}],
+            "false_positives": [{"id": "F-2", "evidence": [{"run_id": "R1", "files": ["secret-name.txt"]}]}],
+            "not_reproduced": [],
+        },
+        "evidence": {"entries": [{"id": "e1", "kind": "raw", "path": "runs/R1/raw/scan.txt"}]},
+        "enumeration": {"families": [{"family": "smb", "units": [
+            {"module": "smb.enum", "unit": "shares", "evidence": ["enum/smb/shares.txt", "enum/smb/pol.txt"]}]}]},
+        # web.screenshots path is a filesystem path to the evidence FILE (G18); web.resources path is
+        # a discovered URL path and must be kept.
+        "web": {"screenshots": [{"path": "web/shot-admin-token.png", "description": "login page"}],
+                "resources": [{"url": "http://h/admin", "path": "/admin", "status_code": 200}]},
+    }
+    out = DashboardService._hide_raw_paths(model)
+    ref = out["findings"]["groups"][0]["entries"][0]["evidence"][0]
+    assert "files" not in ref and ref["file_count"] == 2
+    assert out["findings"]["false_positives"][0]["evidence"][0]["file_count"] == 1
+    assert "path" not in out["evidence"]["entries"][0]
+    unit = out["enumeration"]["families"][0]["units"][0]
+    assert "evidence" not in unit and unit["evidence_count"] == 2
+    # screenshot file path gone, description kept; the URL-path resource is untouched.
+    shot = out["web"]["screenshots"][0]
+    assert "path" not in shot and shot["description"] == "login page"
+    assert out["web"]["resources"][0]["path"] == "/admin"
+
+
+# -- live phase (read model + stop) -----------------------------------------
+
+def _make_task(app):
+    eng = app.engagements().find("default")
+    target = app.targets().find(eng, TARGET)
+    store = OffensiveStore(app.db, app.config.data_dir)
+    return store, store.create_task(
+        engagement_id=eng.id, target_id=target.id, target_name=TARGET, goal="map the host",
+        objective="enumerate", mode="assisted", phase="recon", run_id="OR-1", run_dir="runs/OR-1",
+        pinned_address=TARGET, budget={}, owner_pid=None, owner_host=None)
+
+
+def test_live_tasks_lists_created_task(app):
+    live = LiveService(app)
+    assert live.tasks()["tasks"] == []
+    _store, task = _make_task(app)
+    listed = live.tasks()["tasks"]
+    assert len(listed) == 1
+    assert listed[0]["task_id"] == task.id
+    assert listed[0]["status"] == "created"
+    assert listed[0]["active"] is True
+
+
+def test_live_state_and_events_and_graph(app):
+    live = LiveService(app)
+    store, task = _make_task(app)
+    state = live.state(task.id)
+    assert state["phase"] == "recon"
+    assert state["pending_approvals"] == 0
+    assert state["graph_counts"]["nodes"] >= 1  # the goal node
+    assert state["last_event_id"] >= 1          # task.created event
+    evs = live.events(task.id, after=0)
+    assert any(e["event"] == "task.created" for e in evs["events"])
+    assert evs["cursor"] >= 1
+    # cursor advances: nothing new after the latest id
+    assert live.events(task.id, after=evs["cursor"])["events"] == []
+    assert "nodes" in live.graph(task.id) and "edges" in live.graph(task.id)
+
+
+def test_live_stop_finalises_parked_task_and_rejects_terminal(app):
+    live = LiveService(app)
+    store, task = _make_task(app)  # 'created', not running in this server
+    res = live.stop(task.id, "done for now", "tester")
+    # parked (no live loop to observe the flag) -> finalised to stopped here, not left "stopping"
+    assert res["stop_requested"] is True and res["status"] == "stopped"
+    assert store.get_task(task.id).status == "stopped"
+    # already terminal -> cannot be stopped again
+    with pytest.raises(LiveConflict):
+        live.stop(task.id, "", "tester")
+
+
+def test_live_stop_running_elsewhere_is_cooperative(app):
+    """A 'running' task may have a loop in another process; don't finalise it, just set the flag."""
+    live = LiveService(app)
+    store, task = _make_task(app)
+    store.update_task(task.id, status="running")
+    res = live.stop(task.id, "", "tester")
+    assert res["status"] == "stopping" and store.stop_requested(task.id) is True
+    assert store.get_task(task.id).status == "running"  # left for its own loop to wind down
+
+
+def test_live_unknown_task_raises(app):
+    live = LiveService(app)
+    with pytest.raises(LiveNotFound):
+        live.state("OT-nope")
+
+
+def test_live_approvals_empty_is_readonly_view(app):
+    live = LiveService(app)
+    _store, task = _make_task(app)
+    appr = live.approvals(task.id)
+    assert appr["pending_total"] == 0
+    assert appr["groups"] == []
+    assert appr["job_scope"] in ("in_scope", "out_of_scope", "undecided")
+
+
+# -- live phase (execution: start / resume / decide) ------------------------
+
+class _FakeRunner:
+    """Stands in for OffensiveRunner so tests exercise the executor wiring without real tools."""
+
+    def __init__(self, app):
+        self.app = app
+        self.progress = lambda line: None
+
+    def run(self, task_ref):
+        OffensiveStore(self.app.db, self.app.config.data_dir).update_task(task_ref, status="completed")
+
+
+def _fake_runs(app):
+    return RunManager(app.config.data_dir, app.config.user_config_dir, runner_factory=_FakeRunner)
+
+
+def _type_with_risk(risk: str) -> str:
+    for name, spec in INTENT_TYPES.items():
+        if spec.risk == risk:
+            return name
+    raise AssertionError(f"no intent type with risk {risk}")
+
+
+def _add_pending(store, task_id: str, risk: str, target: str, payload=None):
+    cand = IntentCandidate(type=_type_with_risk(risk), target=target, payload=payload or {}, rationale="t")
+    intent, _ = store.add_intent(task_id, cand, state="pending_approval")
+    return intent
+
+
+def test_decide_approve_single_resumes(app):
+    live = LiveService(app, runs=_fake_runs(app))
+    store, task = _make_task(app)
+    intent = _add_pending(store, task.id, "active_noisy", "ftp://10.129.73.247")
+    res = live.decide(task.id, [intent.id], "approved", "tester")
+    assert res["decided"] == 1 and res["resumed"] is True
+    live._runs.join_all(timeout=5)
+    assert store.get_intent(intent.id).state == "approved"
+
+
+def test_decide_denied_does_not_resume(app):
+    live = LiveService(app, runs=_fake_runs(app))
+    store, task = _make_task(app)
+    intent = _add_pending(store, task.id, "active_noisy", "ftp://10.129.73.247")
+    res = live.decide(task.id, [intent.id], "denied", "tester")
+    assert res["resumed"] is False
+    assert store.get_intent(intent.id).state == "denied"
+
+
+def test_decide_refused_while_stopping(app):
+    live = LiveService(app, runs=_fake_runs(app))
+    store, task = _make_task(app)
+    intent = _add_pending(store, task.id, "active_noisy", "ftp://10.129.73.247")
+    store.request_stop(task.id, "stopping")
+    with pytest.raises(LiveConflict):
+        live.decide(task.id, [intent.id], "approved", "tester")
+
+
+def test_decide_group_caps(app):
+    live = LiveService(app, runs=_fake_runs(app))
+    store, task = _make_task(app)
+    # intrusive is never grouped
+    intrusive = _type_with_risk("intrusive")
+    i1, _ = store.add_intent(task.id, IntentCandidate(type=intrusive, target="a", payload={"n": 1}, rationale="t"),
+                             state="pending_approval")
+    i2, _ = store.add_intent(task.id, IntentCandidate(type=intrusive, target="b", payload={"n": 2}, rationale="t"),
+                             state="pending_approval")
+    with pytest.raises(LiveConflict):
+        live.decide(task.id, [i1.id, i2.id], "approved", "tester")
+    # a mixed-type group is refused
+    noisy = _add_pending(store, task.id, "active_noisy", "ftp://x")
+    with pytest.raises(LiveConflict):
+        live.decide(task.id, [i1.id, noisy.id], "approved", "tester")
+
+
+def test_decide_group_requires_identical_payload(app):
+    """Safety (#7): a group must share the TRUE payload, not just type + risk + cap."""
+    live = LiveService(app, runs=_fake_runs(app))
+    store, task = _make_task(app)
+    same_a = _add_pending(store, task.id, "active_noisy", "http://h/a", payload={"path": "/a"})
+    same_b = _add_pending(store, task.id, "active_noisy", "http://h/b", payload={"path": "/a"})
+    diff = _add_pending(store, task.id, "active_noisy", "http://h/c", payload={"path": "/other"})
+    # identical payload -> allowed
+    res = live.decide(task.id, [same_a.id, same_b.id], "denied", "tester")
+    assert res["decided"] == 2
+    # differing payload -> refused, and nothing recorded for the odd one
+    with pytest.raises(LiveConflict):
+        live.decide(task.id, [same_a.id, diff.id], "approved", "tester")
+
+
+def test_approvals_members_carry_scope_and_decisions_are_recorded(app):
+    """#8 each pending member carries the task scope; #9 decisions are retrievable for recovery."""
+    live = LiveService(app, runs=_fake_runs(app))
+    store, task = _make_task(app)
+    # engagement scope is 10.129.0.0/16: an action on that host is in_scope; one aimed at another host
+    # is out_of_scope even though the JOB is in scope (G21 — per-action, not per-job).
+    intent = _add_pending(store, task.id, "active_noisy", "ftp://10.129.73.247")
+    off = _add_pending(store, task.id, "active_noisy", "http://10.200.0.1/x")
+    members = {m["intent_id"]: m for g in live.approvals(task.id)["groups"] for m in g["members"]}
+    assert members[intent.id]["scope"] == "in_scope"
+    assert members[off.id]["scope"] == "out_of_scope"
+    live.decide(task.id, [intent.id], "denied", "tester", note="not in scope")
+    rec = live.decisions(task.id)["decisions"]
+    assert len(rec) == 1
+    assert rec[0]["intent_id"] == intent.id and rec[0]["decision"] == "denied"
+    assert rec[0]["decided_by"] == "tester" and rec[0]["note"] == "not in scope"
+
+
+def test_engine_always_gates_intrusive_and_destructive_even_in_auto(app):
+    """G26 (safety): the engine's hard floor keeps intrusive/destructive gated in EVERY mode, even
+    'auto' with an empty auto_gated_risks. If this ever regresses, auto could run them unattended."""
+    v = IntentValidator(app.config.offensive, is_in_scope=lambda _v: True)
+    assert app.config.offensive.approval_auto_risks == ()  # default: nothing extra gated under auto
+    for name, spec in INTENT_TYPES.items():
+        if spec.risk in ("intrusive", "destructive"):
+            for mode in ("assisted", "semi_auto", "auto"):
+                assert v.approval_required(spec, mode) is True, f"{name} not gated in {mode}"
+    # a lower-tier risk really is auto-eligible under auto (so the floor is specific, not blanket)
+    lower = next(s for s in INTENT_TYPES.values() if s.risk == "active_noisy")
+    assert v.approval_required(lower, "auto") is False
+
+
+def test_approval_policy_reports_the_hard_floor(app):
+    """G26: the exposed policy must carry always_gated_risks so the UI never computes that 'auto' runs
+    intrusive/destructive, whatever auto_gated_risks holds."""
+    live = LiveService(app, runs=_fake_runs(app))
+    pol = live.policy()["approval_policy"]
+    assert set(pol["always_gated_risks"]) == set(ALWAYS_GATED_RISKS) == {"intrusive", "destructive"}
+    store, task = _make_task(app)
+    assert live.state(task.id)["approval_policy"]["always_gated_risks"] == list(ALWAYS_GATED_RISKS)
+
+
+def test_resume_guards_terminal(app):
+    live = LiveService(app, runs=_fake_runs(app))
+    store, task = _make_task(app)
+    store.update_task(task.id, status="completed")
+    with pytest.raises(LiveConflict):
+        live.resume(task.id)
+
+
+def test_start_refused_without_authorisation_ref(app):
+    live = LiveService(app, runs=_fake_runs(app))
+    with pytest.raises(LiveConflict):  # engagement has no authorisation reference -> client error, not a crash
+        live.start("default", TARGET, goal="map it")
+
+
+def test_start_creates_task_and_runs(app):
+    app.engagements().update("default", authorisation_ref="TEST-AUTH-001")
+    live = LiveService(app, runs=_fake_runs(app))
+    res = live.start("default", TARGET, goal="map it", objective="web", mode="assisted")
+    assert res["task_id"].startswith("OT-")
+    live._runs.join_all(timeout=5)
+    store = OffensiveStore(app.db, app.config.data_dir)
+    assert store.get_task(res["task_id"]) is not None
+
+
+def test_start_rejects_bad_mode(app):
+    live = LiveService(app, runs=_fake_runs(app))
+    with pytest.raises(LiveConflict):
+        live.start("default", TARGET, goal="x", mode="turbo")
+
+
+# -- HTTP server ------------------------------------------------------------
+
+def _serve_one(httpd, url: str, *, method: str = "GET", body: bytes | None = None) -> tuple[int, dict]:
+    """Issue one request from a client thread and let the (threaded) server handle it. The app is
+    opened cross-thread and all DB access is serialised by the server's shared lock."""
+    captured: dict = {}
+
+    def client():
+        req = urllib.request.Request(url, data=body, method=method,
+                                     headers={"Content-Type": "application/json"} if body is not None else {})
+        try:
+            with urllib.request.urlopen(req) as resp:
+                captured["status"] = resp.status
+                captured["body"] = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            captured["status"] = exc.code
+            try:
+                captured["body"] = json.loads(exc.read().decode("utf-8"))
+            except Exception:
+                captured["body"] = {}
+
+    th = threading.Thread(target=client)
+    th.start()
+    httpd.handle_request()
+    th.join(timeout=5)
+    return captured["status"], captured["body"]
+
+
+def test_http_overview_endpoint(app):
+    httpd = serve(app, host="127.0.0.1", port=0)
+    port = httpd.server_address[1]
+    try:
+        status, body = _serve_one(httpd, f"http://127.0.0.1:{port}/api/engagements")
+        assert status == 200
+        assert body["engagements"][0]["slug"] == "default"
+    finally:
+        httpd.server_close()
+
+
+def test_http_unknown_route_is_404(app):
+    httpd = serve(app, host="127.0.0.1", port=0)
+    port = httpd.server_address[1]
+    try:
+        status, body = _serve_one(httpd, f"http://127.0.0.1:{port}/api/engagements/default/targets/9.9.9.9/report")
+        assert status == 404
+        assert body == {"error": "not_found"}
+    finally:
+        httpd.server_close()
+
+
+def test_http_live_tasks_and_stop(app):
+    _store, task = _make_task(app)
+    httpd = serve(app, host="127.0.0.1", port=0)
+    port = httpd.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    try:
+        status, body = _serve_one(httpd, f"{base}/api/tasks")
+        assert status == 200 and body["tasks"][0]["task_id"] == task.id
+        status, body = _serve_one(httpd, f"{base}/api/tasks/{task.id}/stop",
+                                  method="POST", body=b'{"reason": "enough"}')
+        # 'created' task is parked (no live loop here), so stop finalises it to stopped
+        assert status == 200 and body["stop_requested"] is True and body["status"] == "stopped"
+    finally:
+        httpd.server_close()
+    assert _store.stop_requested(task.id) is True

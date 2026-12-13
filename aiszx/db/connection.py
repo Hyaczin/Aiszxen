@@ -18,11 +18,14 @@ BUSY_TIMEOUT_MS = 5000
 
 
 class Database:
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, check_same_thread: bool = True) -> None:
         self.path = path
         self._conn: sqlite3.Connection | None = None
         self._depth = 0
         self.journal_mode: str | None = None
+        # Default True keeps sqlite's thread-affinity guard for every ordinary (single-thread) caller.
+        # The dashboard's threaded HTTP server opts out and instead serialises all access with one lock.
+        self._check_same_thread = check_same_thread
 
     # -- lifecycle -----------------------------------------------------------
     def connect(self) -> "Database":
@@ -30,7 +33,8 @@ class Database:
             return self
         self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
-            conn = sqlite3.connect(str(self.path), isolation_level=None, timeout=BUSY_TIMEOUT_MS / 1000)
+            conn = sqlite3.connect(str(self.path), isolation_level=None, timeout=BUSY_TIMEOUT_MS / 1000,
+                                   check_same_thread=self._check_same_thread)
         except sqlite3.Error as exc:
             raise DatabaseError(f"cannot open database {self.path}: {exc}") from None
         conn.row_factory = sqlite3.Row

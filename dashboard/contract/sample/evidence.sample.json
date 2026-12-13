@@ -1,0 +1,12 @@
+{
+  "_comment": "SAMPLE for GET /api/engagements/{slug}/targets/{target}/evidence. Report-derived (parsed/report/supporting) kinds are listed with their author-written description; raw/log/screenshot and any protected item collapse to kind + count (a filename may itself be a secret). Bytes come from reveal (phase 1b). kind is the engine's evidence enum: raw | parsed | screenshot | log | supporting | report.",
+  "from_report": [
+    { "id": "ev_1", "kind": "parsed", "sha256": "3a1f…", "size": 2048,
+      "description": "gobuster content discovery" }
+  ],
+  "raw_files": [
+    { "id": "kind_raw",        "kind": "raw",        "count": 4, "revealable": true },
+    { "id": "kind_log",        "kind": "log",        "count": 6, "revealable": true },
+    { "id": "kind_screenshot", "kind": "screenshot", "count": 2, "revealable": true }
+  ]
+}
