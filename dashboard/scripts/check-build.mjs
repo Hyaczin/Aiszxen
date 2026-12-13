@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
 const KB = 1024;
-const LIMIT = { initialJs: 150 * KB, routeJs: 150 * KB, fonts: 80 * KB, preRenderFonts: 60 * KB };
+const LIMIT = { initialJs: 150 * KB, routeJs: 150 * KB, liveJs: 225 * KB, fonts: 80 * KB, preRenderFonts: 60 * KB };
 const dist = new URL("../dist/", import.meta.url);
 if (!existsSync(new URL("index.html", dist))) {
   console.error("No build found. Run: npm run build");
@@ -31,7 +31,10 @@ const initial = staticGraph(entry);
 const jsSize = (keys) => [...keys].reduce((n, k) => n + gz(manifest[k].file), 0) + gz("theme.js");
 const report = [["Initial route JS", jsSize(initial), LIMIT.initialJs]];
 for (const k of Object.keys(manifest).filter((k) => manifest[k].isDynamicEntry)) {
-  report.push([`Route JS with ${k}`, jsSize(staticGraph(k, new Set(initial))), LIMIT.routeJs]);
+  // The graph is never loaded alone: it opens on the job page.
+  const graph = k.endsWith("live/graph.tsx");
+  const loaded = staticGraph(k, graph ? staticGraph("src/pages/job.tsx", new Set(initial)) : new Set(initial));
+  report.push([graph ? "Live job JS with the graph" : `Route JS with ${k}`, jsSize(loaded), graph ? LIMIT.liveJs : LIMIT.routeJs]);
 }
 const fonts = files.filter((f) => f.endsWith(".woff2"));
 const size = (list) => list.reduce((n, f) => n + read(f).length, 0);

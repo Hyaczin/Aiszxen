@@ -79,3 +79,8 @@ Still open: expiry behaviour, the effect of a denial, take-back support, reviewe
   - content served through the redactor is shown (results and report views)
   - raw evidence files (tool output, logs, screenshots) are unconfirmed: hidden by default, with the operator's logged reveal
 - The Evidence page is never blank. Report-derived content shows, raw files sit behind reveal.
+
+# Owner's approval, round 4 (2026-12-13)
+
+- **Approved for building:** the live and approval phase, including starting jobs, approving actions and Stop. Given in the build session, after being told that the critic pass on grouped review was still open.
+- **Not covered by this approval:** releasing it. The release gate in `roadmap.md`, phase 2, still applies.

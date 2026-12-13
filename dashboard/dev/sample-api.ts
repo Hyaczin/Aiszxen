@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Plugin } from "vite";
+import { liveBackend } from "./sample-live.ts";
 
 const sample = (name: string) =>
   JSON.parse(readFileSync(join(import.meta.dirname, "../contract/sample", name), "utf8"));
@@ -38,13 +39,22 @@ export function sampleApi(): Plugin {
     name: "aiszxen-sample-api",
     apply: "serve",
     configureServer(server) {
+      const live = liveBackend();
       server.middlewares.use((req, res, next) => {
         const path = (req.url ?? "").split("?")[0]!;
         if (path !== "/api" && !path.startsWith("/api/")) return next();
-        const { status, body } = req.method === "GET" ? answer(path) : { status: 405, body: { error: "read_only" } };
-        res.statusCode = status;
-        res.setHeader("Content-Type", "application/json; charset=utf-8");
-        res.end(JSON.stringify(body));
+        const reply = ({ status, body }: Reply) => {
+          res.statusCode = status;
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          res.end(JSON.stringify(body));
+        };
+        if (path.startsWith("/api/tasks") || path === "/api/policy") {
+          let sent = "";
+          req.on("data", (chunk) => (sent += chunk));
+          req.on("end", () => reply(live.answer(req.method ?? "GET", req.url!, sent ? JSON.parse(sent) : {})));
+          return;
+        }
+        reply(req.method === "GET" ? answer(path) : { status: 405, body: { error: "read_only" } });
       });
     },
   };

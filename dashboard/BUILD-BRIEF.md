@@ -1,10 +1,10 @@
 # Build brief: Aiszxen dashboard, foundations and read-only phase
 
-**Status: not started.** No code exists yet. Open the build session in this folder.
+**Status: built, 2026-12-13.** The live view was approved later and is built too. See "Owner's approval, round 4" in `../design/proposals/decision.md`, and "Live view" in `handoff.md`. The text below is the original brief.
 
 ## Rules from the owner
 
-- Build only foundations and the read-only phase. Live view, approvals, Stop, automatic running and reviewer downloads are **not approved**. Reveal is phase 1b.
+- Build only foundations and the read-only phase. Live view, approvals, Stop, automatic running and reviewer downloads are **not approved**. Reveal is phase 1b. *(Changed on 2026-12-13: live view, approvals, starting jobs and Stop are approved for building. Reviewer downloads are not.)*
 - **Do not read the engine source.** Read only this folder and `../design/proposals/`.
 - `contract/API-CONTRACT.md` is the source of truth. If a field is missing, do not invent it. Add it to "Contract gaps" in `../design/proposals/handoff.md`.
 - npm is approved in this folder only, with package install scripts turned off. The finished app makes no outside requests.

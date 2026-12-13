@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { preview } from "vite";
 import { answer } from "../dev/sample-api.ts";
+import { liveBackend } from "../dev/sample-live.ts";
 
 const root = join(import.meta.dirname, "..");
 const shots = join(root, ".browser-check");
@@ -16,6 +17,7 @@ const axe = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.mi
 const T = "/engagements/htb-labs/targets/10.10.11.42";
 const PAGES = { overview: "/", engagement: "/engagements/htb-labs", "never-run": "/engagements/acme-webapp", target: T,
   results: `${T}/results?finding=F-0001`, filtered: `${T}/results?severity=high&confidence=high`, evidence: `${T}/evidence`,
+  jobs: "/engagements/htb-labs/jobs", job: "/engagements/htb-labs/jobs/task-1", "job-ended": "/engagements/htb-labs/jobs/task-0",
   error: "/engagements/htb-labs/targets/10.10.11.58", unknown: "/nope" };
 // 320x256 is what a 1280x1024 window leaves at 400% zoom.
 const SIZES = { wide: [1440, 900], medium: [900, 800], phone: [320, 640], zoom400: [320, 256] };
@@ -36,6 +38,8 @@ async function newPage(theme, [width, height], options = {}) {
   await context.addInitScript((t) => localStorage.setItem("aiszxen-theme", t), theme);
   const page = await context.newPage();
   page.where = "";
+  page.live = liveBackend();
+  page.posts = [];
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) {
@@ -43,7 +47,10 @@ async function newPage(theme, [width, height], options = {}) {
       return route.abort();
     }
     if (!url.pathname.startsWith("/api")) return route.continue();
-    const { status, body } = answer(url.pathname);
+    const method = route.request().method();
+    if (method === "POST") page.posts.push({ path: url.pathname, body: route.request().postDataJSON() });
+    const { status, body } = /^\/api\/(tasks|policy)/.test(url.pathname)
+      ? page.live.answer(method, url.pathname + url.search, method === "POST" ? route.request().postDataJSON() : {}) : answer(url.pathname);
     return route.fulfill({ status, json: body });
   });
   page.on("console", (m) => {
@@ -111,10 +118,129 @@ for (const size of ["wide", "phone", "zoom400"]) {
   await page.context().close();
 }
 
-// The native dialog and popover, by keyboard.
 const check = async (page, what, fn, arg) => {
   if (!(await page.evaluate(fn, arg))) fail(page.where, what);
 };
+
+// The live job: the parts that must be seen together, deciding by keyboard alone, and Stop.
+const JOB = "/engagements/htb-labs/jobs/task-1";
+const openJob = async (page) => {
+  await page.goto(origin + JOB);
+  await page.locator(".queue li").first().waitFor();
+};
+for (const [width, height] of [[1440, 900], [1280, 720], [1024, 768], [960, 900], [960, 600], [960, 484], [900, 720]]) {
+  const page = await newPage("dark", [width, height]);
+  page.where = `live ${width}x${height}`;
+  await openJob(page);
+  await page.locator(".react-flow__node").first().waitFor();
+  await page.getByRole("button", { name: /Review group/ }).click();
+  const visible = () => page.evaluate(() => {
+    const out = {};
+    for (const s of [".band", ".graph-canvas", ".activity", ".log .pane-body", ".bay", ".queue"]) {
+      const r = document.querySelector(s).getBoundingClientRect();
+      out[s] = r.top >= 0 && r.bottom <= innerHeight + 1 ? Math.round(r.height) : `${Math.round(r.top)} to ${Math.round(r.bottom)}`;
+    }
+    out.page = document.documentElement.scrollHeight <= innerHeight + 1;
+    return out;
+  });
+  const before = await visible();
+  for (const [k, v] of Object.entries(before)) if (typeof v === "string" || v === false) fail(page.where, `${k} is not fully on screen: ${v}`);
+  if (before[".log .pane-body"] < 6 * 18) fail(page.where, `fewer than six log lines: ${before[".log .pane-body"]}px`);
+  await page.getByRole("button", { name: "Stop job" }).click();
+  const after = await visible();
+  if (after[".band"] !== before[".band"] || after[".bay"] !== before[".bay"]) fail(page.where, `the layout moved while confirming a stop: ${JSON.stringify([before, after])}`);
+  await check(page, "the band cuts off its text", () => [...document.querySelectorAll(".band *")].every((e) => e.getBoundingClientRect().bottom <= document.querySelector(".band").getBoundingClientRect().bottom + 1));
+  await page.screenshot({ path: join(shots, `live-${width}x${height}.png`) });
+  await page.context().close();
+}
+for (const theme of ["dark", "light"]) {
+  const page = await newPage(theme, SIZES.wide);
+  page.where = `live by keyboard ${theme}`;
+  await openJob(page);
+  let keys = 0;
+  const press = async (...names) => {
+    for (const k of names) {
+      await page.keyboard.press(k);
+      keys++;
+    }
+  };
+  const axeNow = async (what) => {
+    await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
+    await page.evaluate(axe);
+    const { violations } = await page.evaluate(() => window.axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] }));
+    for (const v of violations) fail(`${page.where}, ${what}`, `axe ${v.id}: ${v.nodes.slice(0, 2).map((n) => n.html.slice(0, 120)).join(" | ")}`);
+  };
+  await page.locator(".queue li button").first().focus();
+  await press("Enter");
+  await axeNow("group open");
+  await page.screenshot({ path: join(shots, `live-group-${theme}.png`) });
+  await press("Tab", "Enter");
+  await check(page, "Go to decision did not go there", () => document.activeElement.textContent.startsWith("Decision on 3"));
+  await page.waitForTimeout(900);
+  await press("Tab", "Tab", "Enter");
+  await check(page, "the confirmation did not take the focus", () => document.activeElement.textContent.startsWith("Approve http_probe on 3 targets"));
+  await page.waitForTimeout(900);
+  await check(page, "the confirmation is not fully in view", () => {
+    const c = document.querySelector(".confirm").getBoundingClientRect();
+    const b = document.querySelector(".bay").getBoundingClientRect();
+    return c.top >= b.top - 1 && c.bottom <= b.bottom + 1;
+  });
+  await axeNow("confirming");
+  await page.screenshot({ path: join(shots, `live-confirm-${theme}.png`) });
+  await press("Tab", "Tab", "Enter");
+  await page.getByText("Approved. http_probe on 3 targets.").first().waitFor();
+  await check(page, "focus is not on the outcome", () => document.activeElement.className === "outcome");
+  if (page.posts.length !== 1 || page.posts[0].body.intent_ids.length !== 3) fail(page.where, `sent ${JSON.stringify(page.posts)}`);
+  if (keys > 15) fail(page.where, `a group took ${keys} key presses`);
+  await page.locator(".crossed").first().waitFor();
+  await page.locator(".crossing").waitFor({ state: "detached" });
+  await axeNow("approved");
+  await page.getByRole("button", { name: "Stop job" }).press("Enter");
+  await page.waitForTimeout(350);
+  await page.getByRole("button", { name: "Confirm stop" }).press("Enter");
+  await page.locator(".band").getByText(/^Stopping since/).waitFor();
+  await axeNow("stopping");
+  await page.getByText("Stopped at").waitFor({ timeout: 8000 });
+  await page.screenshot({ path: join(shots, `live-stopped-${theme}.png`) });
+  await page.context().close();
+}
+{
+  const page = await newPage("dark", SIZES.wide);
+  page.where = "graph of 300";
+  const t = page.live.tasks.get("task-1");
+  const item = (id, from) => {
+    t.nodes.push({ id, kind: "asset", ref_id: id, label: `/${id}/`, state: "", payload: {} });
+    t.edges.push({ src: from, dst: id, relation: "produces", meta: {} });
+  };
+  for (let i = t.nodes.length; i < 300; i++) item(`path-${i}`, t.nodes[Math.floor(i / 6)].id);
+  await openJob(page);
+  await page.locator(".react-flow__node").first().waitFor();
+  await page.evaluate(() => {
+    window.long = [];
+    new PerformanceObserver((l) => window.long.push(...l.getEntries().map((e) => Math.round(e.duration)))).observe({ type: "longtask" });
+  });
+  const at = () => page.evaluate(() => [...document.querySelectorAll(".react-flow__node")].slice(0, 5).map((n) => n.dataset.id + n.style.transform).join());
+  const before = await at();
+  const p = page.live.intent("x", "passive", "10.10.11.42", "y", "z");
+  for (let i = 0; i < 3; i++) {
+    item(`late-${i}`, t.nodes[1].id);
+    page.live.say(t, "intent.attempt", "found", p.intent_id);
+    await page.waitForTimeout(2100);
+  }
+  if (before !== await at()) fail(page.where, "placed nodes moved");
+  const box = await page.locator(".graph-canvas").boundingBox();
+  await page.mouse.move(box.x + 300, box.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 100, box.y + 60, { steps: 15 });
+  await page.mouse.up();
+  const long = await page.evaluate(() => window.long);
+  console.log(`Graph of 300: long tasks ${long.length ? long.join(", ") + "ms" : "none"}`);
+  if (long.some((d) => d > 50)) fail(page.where, `long tasks over 50ms: ${long.join(", ")}`);
+  await page.screenshot({ path: join(shots, "live-graph-300.png") });
+  await page.context().close();
+}
+
+// The native dialog and popover, by keyboard.
 {
   const page = await newPage("dark", SIZES.phone);
   page.where = "native overlays";

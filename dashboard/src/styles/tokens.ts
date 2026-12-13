@@ -2,3 +2,11 @@
 export const seconds = {"fast-01":0.07,"fast-02":0.11,"moderate-01":0.15,"moderate-02":0.24,"slow-01":0.4} as const;
 export const easing: Record<"standard" | "entrance" | "exit" | "crossing", [number, number, number, number]> = {"standard":[0.2,0,0.38,0.9],"entrance":[0,0,0.38,0.9],"exit":[0.2,0,1,0.9],"crossing":[0.4,0.14,0.3,1]};
 export const loadingDelayMs = 300;
+export const approveSettleMs = 800;
+export const denySettleMs = 300;
+export const stopSettleMs = 300;
+export const announceIntervalMs = 20000;
+export const missedUntilLate = 2;
+export const riskPosition: Record<string, number> = {"passive":1,"active_safe":2,"active_noisy":3,"intrusive":4,"destructive":5};
+export const riskSteps: Record<string, number> = {"passive":1,"active_safe":1,"active_noisy":2,"intrusive":2,"destructive":3,"unknown":3};
+export const riskGroupMax: Record<string, number> = {"passive":20,"active_safe":20,"active_noisy":10,"intrusive":0,"destructive":0,"unknown":0};

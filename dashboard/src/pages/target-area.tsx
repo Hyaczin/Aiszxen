@@ -2,7 +2,6 @@ import { api, useResource } from "../api";
 import { ScopeState } from "../components/marks";
 import { AsOf, Loaded, PageHead } from "../components/page";
 import { time } from "../format";
-import { reportChecked } from "../report";
 import { paths } from "../router";
 import type { Report } from "../types";
 import { Evidence } from "./evidence";
@@ -23,7 +22,7 @@ export default function TargetArea({ page, slug, target }: { page: "target" | "r
   return (
     <>
       <PageHead key={page} title={titles[page] || target} mono={page === "target"} trail={trail}>
-        {report && <p className="lead"><ScopeState scope={report.scope?.state} checked={reportChecked(report)} /></p>}
+        {report && <p className="lead"><ScopeState scope={report.scope?.state} checked={report.target?.checked} /></p>}
         <AsOf resource={resource} />
         {report?.meta?.generated_at && <p className="note">Report generated {time(report.meta.generated_at)}. Masked by the redactor.</p>}
       </PageHead>

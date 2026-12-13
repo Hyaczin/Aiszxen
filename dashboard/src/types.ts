@@ -85,13 +85,14 @@ export interface Report {
     state?: string;
     includes?: ScopeRule[];
     excludes?: ScopeRule[];
-    /** A boolean in the sample, a list from the backend. */
-    changed_since?: boolean | unknown[] | null;
+    /** Ids of runs whose rules differed from the current scope. Empty means unchanged. */
+    changed_since?: string[] | null;
   };
   target?: {
     canonical?: string;
     kind?: string;
     status?: string;
+    checked?: boolean;
     source?: string;
     created_at?: string;
     hostnames?: string[];
@@ -119,6 +120,7 @@ export interface Report {
   web?: {
     endpoints?: { url?: string; status?: number; title?: string; server?: string; set_cookie?: string }[];
     resources?: { path?: string; status?: number }[];
+    screenshots?: { description?: string | null }[];
   };
   enumeration?: {
     families?: {

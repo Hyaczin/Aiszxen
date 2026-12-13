@@ -1,10 +1,12 @@
 import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from "react";
 
-// Five routes and URL filters need no library.
+// A few routes and URL filters need no library.
 export type Route =
   | { page: "overview" }
   | { page: "engagement"; slug: string }
   | { page: "target" | "results" | "evidence"; slug: string; target: string }
+  | { page: "jobs"; slug: string }
+  | { page: "job"; slug: string; job: string }
   | { page: "unknown" };
 
 const part = encodeURIComponent;
@@ -14,6 +16,8 @@ export const paths = {
   target: (slug: string, target: string) => `/engagements/${part(slug)}/targets/${part(target)}`,
   results: (slug: string, target: string, search = "") => `${paths.target(slug, target)}/results${search}`,
   evidence: (slug: string, target: string) => `${paths.target(slug, target)}/evidence`,
+  jobs: (slug: string) => `${paths.engagement(slug)}/jobs`,
+  job: (slug: string, id: string) => `${paths.jobs(slug)}/${part(id)}`,
 };
 
 export function parse(pathname: string): Route {
@@ -27,6 +31,7 @@ export function parse(pathname: string): Route {
   const [root, slug, targets, target, leaf] = p;
   if (root !== "engagements" || !slug || p.length > 5) return { page: "unknown" };
   if (p.length === 2) return { page: "engagement", slug };
+  if (targets === "jobs" && p.length <= 4) return target ? { page: "job", slug, job: target } : { page: "jobs", slug };
   if (targets !== "targets" || !target) return { page: "unknown" };
   if (leaf === undefined) return { page: "target", slug, target };
   return leaf === "results" || leaf === "evidence" ? { page: leaf, slug, target } : { page: "unknown" };

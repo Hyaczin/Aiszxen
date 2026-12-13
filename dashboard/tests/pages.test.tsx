@@ -66,9 +66,15 @@ describe("Overview", () => {
   });
 
   it("does not write zero without coverage data, and does when targets were checked", async () => {
+    handler = () => ({ status: 200, body: { engagements: [{ slug: "a", name: "A", targets: 3, last_activity: "2026-12-11T20:14:03Z", open_findings_by_severity: { critical: 1, low: 0 } }] } });
     const { unmount } = await open("/");
-    expect(within(row("HTB labs")).getByText("not known")).toBeTruthy();
+    expect(within(row("^.*A")).getAllByText("not known").length).toBeGreaterThan(0);
     unmount();
+    handler = answer;
+    await open("/");
+    expect(row("HTB labs").textContent).toContain("2 of 3 targets");
+    expect(within(row("HTB labs")).queryByText("not known")).toBeNull();
+    cleanup();
     handler = () => ({ status: 200, body: { engagements: [{ slug: "a", name: "A", targets: 3, checked_targets: 2, last_activity: "2026-12-11T20:14:03Z", open_findings_by_severity: { critical: 1, high: 0, medium: 0, low: 0, info: 0 } }] } });
     await open("/");
     expect(row("^.*A").textContent).toContain("2 of 3 targets");
@@ -153,22 +159,42 @@ describe("Target", () => {
     const heads = [...document.getElementById("scope")!.querySelectorAll("h3")].map((h) => h.textContent);
     expect(heads).toEqual(["Excluded", "Included"]);
     for (const a of main().querySelectorAll("a")) expect(a.getAttribute("href")).toMatch(/^(\/|#)/);
-    const ports = within(document.getElementById("ports")!);
-    expect(ports.getByText("Scope not decided")).toBeTruthy();
-    expect(ports.getByText("udp/161").closest("tr")!.textContent).not.toMatch(/not yet checked/i);
+    const port = () => within(document.getElementById("ports")!).getByText("udp/161").closest("tr")!.textContent;
+    expect(port()).toMatch(/not yet checked/i);
     expect(main().querySelector("#web .mask")!.textContent).toBe("[REDACTED]");
     expectHonest();
+    cleanup();
+
+    const report = sampleReport();
+    report.ports.entries.find((p: Json) => p.port === 161).scope = "undecided";
+    handler = withReport(report);
+    await open(TARGET);
+    expect(port()).toContain("Scope not decided");
+    expect(port()).not.toMatch(/not yet checked/i);
   });
 
-  it("reads a changed scope from the sample's boolean and from the backend's list", async () => {
-    for (const [value, shown] of [[false, false], [[], false], [true, true], [[{ run: 1 }], true]] as const) {
+  it("names the runs made under other scope rules, and only then says the rules changed", async () => {
+    for (const runs of [[], ["R-1", "R-2"]]) {
       const report = sampleReport();
-      report.scope.changed_since = value;
+      report.scope.changed_since = runs;
       handler = withReport(report);
       const { unmount } = await open(TARGET);
-      expect(main().textContent!.includes("The scope has changed")).toBe(shown);
+      const scope = document.getElementById("scope")!.textContent!;
+      if (runs.length) expect(scope).toContain("changed since these runs: R-1, R-2.");
+      else expect(scope).not.toContain("changed since");
       unmount();
     }
+  });
+
+  it("describes screenshots without a way to open them, even when they are all the web data", async () => {
+    const report = sampleReport();
+    report.web = { screenshots: [{ description: "Login page" }, {}] };
+    handler = withReport(report);
+    await open(TARGET);
+    const web = document.getElementById("web")!;
+    expect(web.textContent).toContain("Login page");
+    expect(web.textContent).toContain("No description recorded");
+    expect(web.querySelectorAll("a, button, img")).toHaveLength(0);
   });
 
   it("says which target is unknown, and passes on why a sample is missing", async () => {
@@ -243,7 +269,7 @@ describe("Results", () => {
 
   it("says not yet checked instead of a matrix of zeros", async () => {
     const report = sampleReport();
-    report.target.runs = [];
+    report.target.checked = false;
     report.findings = { groups: [], false_positives: [], not_reproduced: [] };
     handler = withReport(report);
     await open(`${TARGET}/results`);
@@ -254,6 +280,7 @@ describe("Results", () => {
   it.each(["undecided", "out_of_scope"])("never says not yet checked when the scope is %s", async (state) => {
     const report = emptied(sampleReport());
     report.scope.state = state;
+    report.target.checked = false;
     handler = withReport(report);
     for (const page of PAGES) {
       const { unmount } = await open(page);

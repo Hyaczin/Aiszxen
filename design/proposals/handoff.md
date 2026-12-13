@@ -190,3 +190,34 @@ From comparing `dashboard/contract/API-CONTRACT.md` and its two samples with the
 - Port 445 has a finding (F-0002), but `checked` is false and `smb.enum` is `not_run`. Can a finding exist on something that was not checked?
 - `meta.redactions` is 2, but `[REDACTED]` does not appear. A sample with a masked value would let us test that display.
 - The app logo was not supplied. A text name is used.
+
+## Contract gaps found while building (2026-12-13)
+
+From building the read-only phase and comparing the samples with a real, never-run report. Nothing is invented in the interface.
+
+| # | Gap | What the build does |
+|---|---|---|
+| G15 | `scope.at_execution` and `scope.changed_since` are booleans in the sample and **lists** in the backend's answer. The contract describes neither. | `changed_since`: `true` or a list with entries means changed. `at_execution` is not shown. |
+| G16 | The overview sample has no `checked_targets`, although the contract does (G6). | "No coverage data", and empty cells instead of zeros |
+| G17 | The report has no `checked` for the target itself, only the engagement detail has. | The contract's definition is applied to `target.runs`: any run with status `completed` |
+| G18 | The backend also sends fields the contract does not describe, among them `web.screenshots`, `web.technologies`, `scope.decision.reasons`, `target.notes` and `engagement.rules_of_engagement`. **Can `web.screenshots` contain file names?** If so, they reach the browser. | Not shown |
+| G19 | In the sample, `udp/161` is `undecided` on a target that is `in_scope`, but the contract says a port inherits the target's scope. | Shown as received |
+
+**G15 to G20 are resolved** in the contract (commits 7002707 and 3b36a2b), and the read-only pages follow it.
+
+## Live view: built 2026-12-13, not released
+
+The owner approved building it on 2026-12-13, including starting jobs, approving and Stop. Built against commit 64c8248 and tested against a stand-in backend only (`dashboard/dev/sample-live.ts`). **No real job has been watched, decided or stopped with it.** The release gate in `roadmap.md` still applies, and the extra critic pass on grouped review has not been done.
+
+**G21 to G25 are resolved** in the contract (commit 35bd0e9), and the live view follows it:
+
+- **G21:** `members[].scope` is the scope of the action's own target. Approve needs `in_scope`. The interface no longer compares hosts itself.
+- **G22:** a group may hold targets with different scope. It is shown as one. Members that are not in scope are listed but are never part of the group's decision, and can be denied one at a time.
+- **G23:** "Start a job" shows what each mode runs without asking, from `/api/policy`.
+- **G24, G25:** `effect`, `running_intents` and the time of the stop are shown. Requests do not expire.
+
+- **G26** (commit 64c8248): `GET /api/policy` with the default configuration looked as if `auto` ran every level. The engine holds intrusive and destructive back in every mode. The policy now says so in `always_gated_risks`, and the interface takes that floor into account. The build session ran the backend's test for it on a clean copy of the commit: it passes. If a server reports no floor, "Start a job" does not offer a mode that would run those levels.
+
+Not seen by the build session: G21 working on a real job. It should be part of the first supervised run, with an action aimed at a host outside the scope.
+
+Not built, or different from the spec: `Shift+A` and the other letter shortcuts, group nodes and "Tidy layout" in the graph, the filter for actions, Maximise, the separate Approval queue page for several jobs, and reveal (phase 1b). Deny is also off while the answer to a stop is open.

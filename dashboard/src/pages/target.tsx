@@ -3,7 +3,6 @@ import { Literal, ScopeState, Severity, Text } from "../components/marks";
 import { Facts, Section } from "../components/page";
 import { Table, type Column } from "../components/table";
 import { list, plural, text, unchecked } from "../format";
-import { reportChecked } from "../report";
 import { Link, paths } from "../router";
 import type { Report, ScopeRule } from "../types";
 import { Runs, When } from "./engagement";
@@ -33,14 +32,12 @@ function Rules({ title, rules, none }: { title: string; rules: ScopeRule[] | und
   );
 }
 
-/** The sample sends a boolean, the backend a list. Both answer "has it changed?". */
-const scopeChanged = (value: unknown) => value === true || (Array.isArray(value) && value.length > 0);
-
 function Scope({ scope }: { scope: NonNullable<Report["scope"]> }) {
+  const changed = list(scope.changed_since);
   return (
     <>
-      {scopeChanged(scope.changed_since) && (
-        <p className="notice">The scope has changed since a run was made. Earlier results may come from before the change.</p>
+      {changed.length > 0 && (
+        <p className="notice">The scope rules have changed since {changed.length === 1 ? "this run" : "these runs"}: {joined(changed)}. Results from before the change may no longer apply.</p>
       )}
       <p>Exclusions always win.</p>
       <div className="grid gap-x-8 sm:grid-cols-2">
@@ -74,7 +71,7 @@ const CONTENTS = [
 export function Target({ report, slug, target }: { report: Report; slug: string; target: string }) {
   const { scope, summary, target: about, investigation } = report;
   // An empty section means little if nothing ran, so it says that instead.
-  const none = (words: string) => (reportChecked(report) === false ? `${unchecked(scope?.state)}.` : words);
+  const none = (words: string) => (about?.checked === false ? `${unchecked(scope?.state)}.` : words);
   const result = (id: string) => (
     <Link href={paths.results(slug, target, `?finding=${encodeURIComponent(id)}`)}><Literal value={id} /></Link>
   );
@@ -84,6 +81,7 @@ export function Target({ report, slug, target }: { report: Report; slug: string;
   const services = list(report.services?.entries);
   const endpoints = list(report.web?.endpoints);
   const resources = list(report.web?.resources);
+  const screenshots = list(report.web?.screenshots);
   const units = list(report.enumeration?.families).flatMap((f) => list(f.units).map((u) => ({ family: f.family, ...u })));
   const areas = list(report.attack_surface?.areas);
   const coverage = report.coverage;
@@ -166,7 +164,7 @@ export function Target({ report, slug, target }: { report: Report; slug: string;
           })} />
       </Section>
 
-      <Section id="web" title="Web" supplied={!!report.web} empty={!endpoints.length && !resources.length && none("No web content recorded.")}>
+      <Section id="web" title="Web" supplied={!!report.web} empty={!endpoints.length && !resources.length && !screenshots.length && none("No web content recorded.")}>
         {endpoints.length > 0 && (
           <Table caption="Web endpoints" columns={columns("Address", "Status", "Title", "Server", "Cookie")}
             rows={endpoints.map((e, i) => ({
@@ -183,6 +181,13 @@ export function Target({ report, slug, target }: { report: Report; slug: string;
             <h3>Paths</h3>
             <Table caption="Web paths" columns={columns("Path", "Status")}
               rows={resources.map((r, i) => ({ key: String(i), cells: [<Literal value={r.path} />, <Literal value={r.status} />] }))} />
+          </>
+        )}
+        {screenshots.length > 0 && (
+          <>
+            <h3>Screenshots</h3>
+            <p className="note">Described only. The images cannot be opened here.</p>
+            <ul className="lines">{screenshots.map((s, i) => <li key={i}>{s.description ? <Text value={s.description} /> : "No description recorded"}</li>)}</ul>
           </>
         )}
       </Section>

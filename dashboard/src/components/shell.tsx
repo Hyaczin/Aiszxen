@@ -13,7 +13,7 @@ function NavLinks({ route, onFollow }: { route: Route; onFollow?: () => void }) 
       {"slug" in route && (
         <>
           <p className="nav-group"><Literal value={route.slug} /></p>
-          <ul>{item(paths.engagement(route.slug), "Engagement", "engagement")}</ul>
+          <ul>{item(paths.engagement(route.slug), "Engagement", "engagement")}{item(paths.jobs(route.slug), "Jobs", "jobs")}</ul>
         </>
       )}
       {"target" in route && (
@@ -73,8 +73,8 @@ function Help() {
         </ul>
         <h3>Masked and raw</h3>
         <p>Text from the report was masked by the redactor, which puts <span className="mask">[REDACTED]</span> where it replaced a value. That does not promise that nothing sensitive is left. Raw files were not masked, so they are counted and not shown.</p>
-        <h3>Not live</h3>
-        <p>Pages show the state at the time after “As of”. They change only when you choose “Load again”.</p>
+        <h3>Live and not live</h3>
+        <p>Only the page of a single job updates by itself, every two seconds. All other pages show the state at the time after “As of”. They change only when you choose “Load again”.</p>
         <form method="dialog"><button>Close</button></form>
       </dialog>
     </>
@@ -89,7 +89,7 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
       <header className="header">
         <button type="button" className="md:hidden" popoverTarget="menu">Menu</button>
         <Link href={paths.overview()} className="brand">Aiszxen</Link>
-        <span className="read-only">Read only</span>
+        <span className="read-only">{route.page !== "jobs" && route.page !== "job" && "Read only"}</span>
         <ThemeButton />
         <Help />
       </header>
@@ -102,7 +102,7 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
       </nav>
       <div className="frame">
         <nav aria-label="Pages" className="side max-md:hidden"><NavLinks route={route} /></nav>
-        <main id="record" tabIndex={-1}>{children}</main>
+        <main id="record" tabIndex={-1} className={route.page === "job" ? "wide" : undefined}>{children}</main>
       </div>
     </>
   );

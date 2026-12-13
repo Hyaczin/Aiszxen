@@ -3,7 +3,6 @@ import { Literal, Severity, Text } from "../components/marks";
 import { Facts, Section } from "../components/page";
 import { list, plural, sum, unchecked } from "../format";
 import { fadeIn } from "../motion";
-import { reportChecked } from "../report";
 import { Link, navigate, paths, useSearch } from "../router";
 import { CONFIDENCES, SEVERITIES, type Finding, type MatrixRow, type Report } from "../types";
 import { When } from "./engagement";
@@ -163,7 +162,7 @@ export function Results({ report, slug, target }: { report: Report; slug: string
   const falsePositives = list(findings?.false_positives);
   const notReproduced = list(findings?.not_reproduced);
   const known = [...all, ...falsePositives, ...notReproduced];
-  const checked = reportChecked(report);
+  const checked = report.target?.checked;
   const warning = report.summary?.stale_warning && <p className="notice"><Text value={report.summary.stale_warning} /></p>;
 
   if (checked === false && known.length === 0) {
