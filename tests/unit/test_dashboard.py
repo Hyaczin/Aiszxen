@@ -886,6 +886,37 @@ def test_report_hint_names_engagement_and_data_dir(svc, app):
     assert "--data-dir" in hint  # app fixture runs on an explicit (non-default) data dir
 
 
+def test_compare_sample_documents_all_four_categories():
+    """G30/G34: the committed worked sample compares all four categories with real entries, and every
+    documented list key is present (the frontend renders only keys the contract/sample name)."""
+    sample = Path(__file__).resolve().parents[2] / "dashboard" / "contract" / "sample" / "compare.sample.json"
+    data = json.loads(sample.read_text(encoding="utf-8"))
+    cats = data["categories"]
+    assert data["summary"]["compared"] == ["ports", "services", "web", "findings"]
+    for name in ("ports", "services", "web", "findings"):
+        assert cats[name]["compared"] is True
+    # services entries carry the documented service fields; `changed` gives before/after per field
+    svc_new = cats["services"]["new"][0]
+    assert set(svc_new) == {"service", "name", "product", "version", "extrainfo", "tunnel"}
+    svc_changed = cats["services"]["changed"][0]
+    assert "version_changed" in svc_changed
+    assert all({"before", "after"} == set(v) for v in svc_changed["changes"].values())
+    # web: bare-URL lists and the technology/resource lists are all present
+    web = cats["web"]
+    for key in ("endpoints_new", "endpoints_removed", "endpoints_changed", "technologies_new",
+                "technologies_removed", "technologies_changed", "resources_new", "resources_removed"):
+        assert web[key], f"web.{key} should have an entry in the worked sample"
+    assert all(isinstance(u, str) for u in web["endpoints_new"] + web["resources_new"])
+    # findings: changed spans the assessment verdict fields, each before/after
+    fch = cats["findings"]["changed"][0]["changes"]
+    assert set(fch) <= {"severity", "confidence", "classification"} and fch
+    assert all({"before", "after"} == set(v) for v in fch.values())
+    # no evidence file name/path is carried: no key named 'evidence'/'files', and findings briefs
+    # expose only the documented fields (no 'location'/'path')
+    brief = cats["findings"]["new"][0]
+    assert set(brief) == {"id", "title", "severity", "confidence", "classification", "where"}
+
+
 def test_http_mark_finding_endpoint(app):
     fid = _add_finding(app, fid="F-http0001")
     httpd = serve(app, host="127.0.0.1", port=0)

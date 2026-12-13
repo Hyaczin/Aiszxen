@@ -213,8 +213,8 @@ the reveal flow). `404` if the run id is unknown for the target.
 Mirrors `report compare`, but **read-only**: it does not write a compare artifact to disk. Without
 `from`/`to` it compares the two most recent runs per category (`mode: "latest"`); with both it compares
 those two explicitly (`mode: "explicit"`), ordering them oldest→newest by start time. The whole diff is
-redacted. A full worked example is in **`./sample/compare.sample.json`** (ports compared with one port
-opened and one closed; services/web/findings not compared). Shape (G30):
+redacted. A full worked example — all four categories compared, with at least one entry in every list — is
+in **`./sample/compare.sample.json`** (generated from seeded data, not hand-written). Shape (G30/G34):
 
 ```jsonc
 {
@@ -222,27 +222,50 @@ opened and one closed; services/web/findings not compared). Shape (G30):
   "mode": "latest" | "explicit",
   "categories": {
     // A category is COMPARED only when two runs each have that category's data. Each run reference is
-    // { run_id, command, profile, started_at }.
+    // { run_id, command, profile, started_at }. ports/services/web compare recon runs; findings compares
+    // the two most recent `assess` runs (so a category's from/to run_ids may differ from another's).
     "ports": { "compared": true, "from": {run}, "to": {run},
-               "opened":  [ { protocol, port, state } ],   // open in `to`, not in `from`
-               "closed":  [ { protocol, port, state } ],   // open in `from`, not in `to`
-               "state_changed": [ { protocol, port, before, after } ],
+               "opened":  [ { "protocol", "port", "state" } ],   // open in `to`, not in `from`
+               "closed":  [ { "protocol", "port", "state" } ],   // open in `from`, not in `to`
+               "state_changed": [ { "protocol", "port", "before", "after" } ],  // before/after are state strings
                "protocols": ["tcp" | "udp"], "notes": [string] },
     "services": { "compared": true, "from": {run}, "to": {run},
-                  "new": [...], "removed": [...], "changed": [...], "notes": [string] },
+                  // new/removed: one service each. `service` is the "proto/port" key; the rest are nmap
+                  // service fields (any may be null).
+                  "new":     [ { "service", "name", "product", "version", "extrainfo", "tunnel" } ],
+                  "removed": [ { "service", "name", "product", "version", "extrainfo", "tunnel" } ],
+                  // changed: `changes` holds ONLY the fields that differ (subset of name/product/version/
+                  // extrainfo/tunnel), each { before, after }. version_changed = product or version differed.
+                  "changed": [ { "service", "changes": { "<field>": { "before", "after" } }, "version_changed" } ],
+                  "notes": [string] },
     "web": { "compared": true, "from": {run}, "to": {run},
-             "endpoints_new": [...], "endpoints_removed": [...], "endpoints_changed": [...],
-             "technologies_new": [...], "technologies_removed": [...], "technologies_changed": [...],
-             "resources_new": [...], "resources_removed": [...], "notes": [string] },
+             "endpoints_new":     [ "<url>" ],   // endpoints_new/removed are bare URL strings
+             "endpoints_removed": [ "<url>" ],
+             // endpoints_changed: `changes` = subset of status_code/title/server/location that differ.
+             "endpoints_changed": [ { "url", "changes": { "<field>": { "before", "after" } } } ],
+             // technologies_* present ONLY when whatweb completed in both runs (else a note says so).
+             "technologies_new":     [ { "endpoint", "name", "version" } ],   // version may be null
+             "technologies_removed": [ { "endpoint", "name", "version" } ],
+             "technologies_changed": [ { "endpoint", "name", "before", "after" } ],  // before/after are versions
+             // resources_* present ONLY when content discovery completed in both runs (else a note). Bare URLs.
+             "resources_new":     [ "<url>" ],
+             "resources_removed": [ "<url>" ],
+             "notes": [string] },
     "findings": { "compared": true, "from": {run}, "to": {run},
-                  "new": [...], "not_reproduced": [...], "changed": [...] },
+                  // new/not_reproduced: one finding each, briefed. `where` = service key ("tcp/443") or a
+                  // target URL. No evidence file names/paths are carried (see note below).
+                  "new":            [ { "id", "title", "severity", "confidence", "classification", "where" } ],
+                  "not_reproduced": [ { "id", "title", "severity", "confidence", "classification", "where" } ],
+                  // changed: `changes` = subset of severity/confidence/classification that differ, each
+                  // { before, after }. (This is the ASSESSMENT verdict, NOT an analyst's mark — see below.)
+                  "changed": [ { "id", "title", "changes": { "<field>": { "before", "after" } } } ] },
     // When a category cannot be compared it carries ONLY a reason, never partial diff arrays:
     "<category>": { "compared": false, "reason": "only 0 run(s) with service identification; nothing to compare yet" }
   },
   "summary": {
-    "counts": { "ports.opened": 1, "ports.closed": 1, ... },  // flat <category>.<key> → count, compared categories only
+    "counts": { "ports.opened": 1, "services.new": 1, ... },  // flat <category>.<key> → count, compared categories only
     "lines": ["1 newly open port(s)", ...],                   // human summary, empty when nothing changed
-    "compared": ["ports"],                                    // which categories were compared
+    "compared": ["ports", "services", "web", "findings"],     // which categories were compared
     "no_changes": false                                       // true iff something was compared but every diff is empty
   }
 }
@@ -250,8 +273,18 @@ opened and one closed; services/web/findings not compared). Shape (G30):
 
 A category is **not compared** when fewer than two runs carry its data (`reason` begins `"only N run(s) with …"`),
 or — in explicit mode — when a named run lacks that category (`reason`: `"run(s) <id> have no …"`). `notes` warns
-of coverage caveats (a protocol scanned in only one run, differing profiles, incomplete units). **Errors:** an
-unknown `from`/`to` run id → `404`; supplying only one of `from`/`to` (both or neither required) → `409`.
+of coverage caveats (a protocol scanned in only one run, differing profiles, incomplete units, or whatweb/content
+discovery not run in both). **Errors:** an unknown `from`/`to` run id → `404`; supplying only one of `from`/`to`
+(both or neither required) → `409`.
+
+**Findings detail (G34):** `new`/`not_reproduced` entries carry `severity` (`info|low|medium|high|critical`),
+`confidence` (`low|medium|high`) and `classification` (the five-value rule vocabulary). A `changed` entry reports
+any of **severity, confidence, classification** that differ — `changes` contains only the subset that actually
+changed. This is the **assessment verdict** recorded by the engine, **not** an analyst's `mark`: an analyst
+classification set via `POST /findings/{id}/mark` lives in a separate column and does **not** appear here or count
+as a change. **No raw evidence file name or path is present in any `/compare` entry** — the comparator never
+selects a finding's `evidence` list, and `where`/`location`/web URLs are target-facing (host/port/URL), the same
+sanitised values `/report` already shows; the whole response is additionally run through the redactor (G1/G18).
 
 ### `GET /api/engagements/{slug}/targets/{target}/report/location` — where report files live
 `{ engagement, target, directory, consolidated_enabled, exists, files: [ { name, format, size,
@@ -319,6 +352,10 @@ G30–G33 (found during the phase-2 frontend build) are **fixed** in the contrac
 - **G30** the full `/compare` response is documented above and in `./sample/compare.sample.json`
   (generated from seeded data, not hand-written): `mode`, per-category `compared`/diff/`reason`, and the
   flat `summary`. A not-compared category carries only a `reason` — never partial diff arrays.
+- **G34** the per-entry fields of every services/web/findings list are now documented above (no more
+  `[...]`), including how `changed` gives `{ before, after }` per field; the sample compares **all four**
+  categories with ≥1 entry in every list. Findings `changed` spans severity/confidence/classification;
+  an analyst `mark` is NOT reflected. Confirmed no evidence file name/path is carried in any entry.
 - **G31** `mark`: an omitted/blank `note` is kept (`COALESCE`); `"clear"` drops only the classification;
   `finding_id` is globally unique, so the mark path carries no engagement/target.
 - **G32** `history`/`history/{run_id}`: unit `state` ∈ `PENDING | RUNNING | COMPLETED | FAILED | SKIPPED |
