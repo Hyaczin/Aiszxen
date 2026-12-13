@@ -19,9 +19,13 @@ from typing import Any
 
 from aiszx.app import AppContext
 from aiszx.core.errors import AiszxError
-from aiszx.offensive.models import ACTIVE_TASK_STATES, TERMINAL_TASK_STATES
+from aiszx.dashboard.runmanager import RunManager
+from aiszx.offensive.models import ACTIVE_TASK_STATES, PENDING_APPROVAL, TERMINAL_TASK_STATES
+from aiszx.offensive.runner import OffensiveRunner
 from aiszx.offensive.store import OffensiveStore
 from aiszx.reporting.redact import Redactor
+
+_MODES = ("assisted", "semi_auto", "auto")
 
 # Approval steps and grouping caps, from the accepted risk mapping (round 2). Never grouped above
 # the cap; intrusive/destructive/unknown are never grouped (cap 1).
@@ -46,10 +50,11 @@ class LiveConflict(AiszxError):
 
 
 class LiveService:
-    def __init__(self, app: AppContext) -> None:
+    def __init__(self, app: AppContext, *, runs: RunManager | None = None) -> None:
         self.app = app
         self._lock = threading.Lock()
         self._redactor = Redactor()
+        self._runs = runs or RunManager(app.config.data_dir, app.config.user_config_dir)
 
     # -- helpers ------------------------------------------------------------
     @property
@@ -171,3 +176,75 @@ class LiveService:
             return {"task_id": task_id, "stop_requested": True,
                     "reason": reason or f"stop requested via dashboard by {actor}",
                     "status": "stopping"}
+
+    # -- execution (gated: these run intrusive actions) ---------------------
+    def start(self, engagement: str, target: str, *, goal: str, objective: str = "web",
+              mode: str = "assisted") -> dict[str, Any]:
+        if mode not in _MODES:
+            raise LiveConflict(f"mode must be one of {', '.join(_MODES)}")
+        with self._lock:
+            try:
+                runner = OffensiveRunner(self.app, approve=None)
+                task = runner.create_task(engagement, target, goal=goal, objective=objective, mode=mode)
+            except AiszxError as exc:  # scope / validity / authorisation refusal is a client error
+                raise LiveConflict(str(exc)) from exc
+            self._runs.start(task.id)
+            return {"task_id": task.id, "status": "running", "mode": mode}
+
+    def resume(self, task_id: str) -> dict[str, Any]:
+        with self._lock:
+            store = self._store
+            task = self._task_or_404(store, task_id)
+            if task.status in TERMINAL_TASK_STATES:
+                raise LiveConflict(f"task {task_id} is {task.status}")
+            if task.stop_requested:
+                raise LiveConflict(f"task {task_id} is stopping")
+            if self._runs.is_running(task_id):
+                raise LiveConflict(f"task {task_id} is already running")
+            self._runs.start(task_id)
+            return {"task_id": task_id, "status": "running"}
+
+    def decide(self, task_id: str, intent_ids: list[str], decision: str, actor: str,
+               note: str | None = None) -> dict[str, Any]:
+        if decision not in ("approved", "denied"):
+            raise LiveConflict("decision must be 'approved' or 'denied'")
+        if not intent_ids:
+            raise LiveConflict("no intent ids given")
+        with self._lock:
+            store = self._store
+            task = self._task_or_404(store, task_id)
+            if task.status in TERMINAL_TASK_STATES:
+                raise LiveConflict(f"task {task_id} is {task.status}")
+            if task.stop_requested:
+                raise LiveConflict("the task is stopping; it refuses new approvals")
+            if self._runs.is_running(task_id):
+                raise LiveConflict("a run is in progress; decide when it is waiting for approval")
+
+            intents = []
+            for iid in intent_ids:
+                intent = store.get_intent(iid)
+                if intent is None or intent.task_id != task_id:
+                    raise LiveNotFound(f"intent {iid!r} not found on task {task_id}")
+                if intent.state != PENDING_APPROVAL:
+                    raise LiveConflict(f"intent {iid} is {intent.state}, not awaiting a decision")
+                intents.append(intent)
+
+            if len(intents) > 1:  # a group: enforce the accepted caps on the true values
+                types = {i.type for i in intents}
+                risks = {i.risk for i in intents}
+                if len(types) != 1 or len(risks) != 1:
+                    raise LiveConflict("a group must share one type and one risk level")
+                risk = next(iter(risks))
+                if _cap(risk) <= 1:
+                    raise LiveConflict(f"{risk} actions are never grouped")
+                if len(intents) > _cap(risk):
+                    raise LiveConflict(f"group of {len(intents)} exceeds the cap of {_cap(risk)} for {risk}")
+
+            for intent in intents:
+                store.decide(task_id, intent.id, decision, actor, note)
+
+            resumed = False
+            if decision == "approved":
+                self._runs.start(task_id)  # execute the approved intents
+                resumed = True
+            return {"task_id": task_id, "decided": len(intents), "decision": decision, "resumed": resumed}

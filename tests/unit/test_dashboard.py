@@ -15,6 +15,8 @@ from aiszx.dashboard.service import DashboardService, NotFound
 from aiszx.dashboard.live import LiveService, LiveConflict, LiveNotFound
 from aiszx.dashboard.server import serve
 from aiszx.offensive.store import OffensiveStore
+from aiszx.offensive.models import INTENT_TYPES, IntentCandidate
+from aiszx.dashboard.runmanager import RunManager
 
 pytest.importorskip("jinja2")
 
@@ -188,6 +190,111 @@ def test_live_approvals_empty_is_readonly_view(app):
     assert appr["pending_total"] == 0
     assert appr["groups"] == []
     assert "not wired" in appr["note"]
+
+
+# -- live phase (execution: start / resume / decide) ------------------------
+
+class _FakeRunner:
+    """Stands in for OffensiveRunner so tests exercise the executor wiring without real tools."""
+
+    def __init__(self, app):
+        self.app = app
+        self.progress = lambda line: None
+
+    def run(self, task_ref):
+        OffensiveStore(self.app.db, self.app.config.data_dir).update_task(task_ref, status="completed")
+
+
+def _fake_runs(app):
+    return RunManager(app.config.data_dir, app.config.user_config_dir, runner_factory=_FakeRunner)
+
+
+def _type_with_risk(risk: str) -> str:
+    for name, spec in INTENT_TYPES.items():
+        if spec.risk == risk:
+            return name
+    raise AssertionError(f"no intent type with risk {risk}")
+
+
+def _add_pending(store, task_id: str, risk: str, target: str, payload=None):
+    cand = IntentCandidate(type=_type_with_risk(risk), target=target, payload=payload or {}, rationale="t")
+    intent, _ = store.add_intent(task_id, cand, state="pending_approval")
+    return intent
+
+
+def test_decide_approve_single_resumes(app):
+    live = LiveService(app, runs=_fake_runs(app))
+    store, task = _make_task(app)
+    intent = _add_pending(store, task.id, "active_noisy", "ftp://10.129.73.247")
+    res = live.decide(task.id, [intent.id], "approved", "tester")
+    assert res["decided"] == 1 and res["resumed"] is True
+    live._runs.join_all(timeout=5)
+    assert store.get_intent(intent.id).state == "approved"
+
+
+def test_decide_denied_does_not_resume(app):
+    live = LiveService(app, runs=_fake_runs(app))
+    store, task = _make_task(app)
+    intent = _add_pending(store, task.id, "active_noisy", "ftp://10.129.73.247")
+    res = live.decide(task.id, [intent.id], "denied", "tester")
+    assert res["resumed"] is False
+    assert store.get_intent(intent.id).state == "denied"
+
+
+def test_decide_refused_while_stopping(app):
+    live = LiveService(app, runs=_fake_runs(app))
+    store, task = _make_task(app)
+    intent = _add_pending(store, task.id, "active_noisy", "ftp://10.129.73.247")
+    store.request_stop(task.id, "stopping")
+    with pytest.raises(LiveConflict):
+        live.decide(task.id, [intent.id], "approved", "tester")
+
+
+def test_decide_group_caps(app):
+    live = LiveService(app, runs=_fake_runs(app))
+    store, task = _make_task(app)
+    # intrusive is never grouped
+    intrusive = _type_with_risk("intrusive")
+    i1, _ = store.add_intent(task.id, IntentCandidate(type=intrusive, target="a", payload={"n": 1}, rationale="t"),
+                             state="pending_approval")
+    i2, _ = store.add_intent(task.id, IntentCandidate(type=intrusive, target="b", payload={"n": 2}, rationale="t"),
+                             state="pending_approval")
+    with pytest.raises(LiveConflict):
+        live.decide(task.id, [i1.id, i2.id], "approved", "tester")
+    # a mixed-type group is refused
+    noisy = _add_pending(store, task.id, "active_noisy", "ftp://x")
+    with pytest.raises(LiveConflict):
+        live.decide(task.id, [i1.id, noisy.id], "approved", "tester")
+
+
+def test_resume_guards_terminal(app):
+    live = LiveService(app, runs=_fake_runs(app))
+    store, task = _make_task(app)
+    store.update_task(task.id, status="completed")
+    with pytest.raises(LiveConflict):
+        live.resume(task.id)
+
+
+def test_start_refused_without_authorisation_ref(app):
+    live = LiveService(app, runs=_fake_runs(app))
+    with pytest.raises(LiveConflict):  # engagement has no authorisation reference -> client error, not a crash
+        live.start("default", TARGET, goal="map it")
+
+
+def test_start_creates_task_and_runs(app):
+    app.engagements().update("default", authorisation_ref="TEST-AUTH-001")
+    live = LiveService(app, runs=_fake_runs(app))
+    res = live.start("default", TARGET, goal="map it", objective="web", mode="assisted")
+    assert res["task_id"].startswith("OT-")
+    live._runs.join_all(timeout=5)
+    store = OffensiveStore(app.db, app.config.data_dir)
+    assert store.get_task(res["task_id"]) is not None
+
+
+def test_start_rejects_bad_mode(app):
+    live = LiveService(app, runs=_fake_runs(app))
+    with pytest.raises(LiveConflict):
+        live.start("default", TARGET, goal="x", mode="turbo")
 
 
 # -- HTTP server ------------------------------------------------------------

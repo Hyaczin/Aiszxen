@@ -83,8 +83,20 @@ def _dec(s: str) -> str:
 def make_handler(svc: DashboardService, live: LiveService, static_dir: Path | None,
                  *, dev_cors: bool, actor: str = "operator") -> type[BaseHTTPRequestHandler]:
     routes = _routes(svc) + _live_routes(live)
-    post_routes = [(re.compile(rf"^/api/tasks/{_TASK}/stop$"),
-                    lambda m, body: live.stop(_dec(m["task"]), str(body.get("reason") or ""), actor))]
+    post_routes = [
+        (re.compile(rf"^/api/tasks/{_TASK}/stop$"),
+         lambda m, body: live.stop(_dec(m["task"]), str(body.get("reason") or ""), actor)),
+        (re.compile(rf"^/api/tasks/{_TASK}/resume$"),
+         lambda m, body: live.resume(_dec(m["task"]))),
+        (re.compile(rf"^/api/tasks/{_TASK}/decide$"),
+         lambda m, body: live.decide(_dec(m["task"]), list(body.get("intent_ids") or []),
+                                     str(body.get("decision") or ""), actor, body.get("note"))),
+        (re.compile(r"^/api/tasks$"),
+         lambda m, body: live.start(str(body.get("engagement") or ""), str(body.get("target") or ""),
+                                    goal=str(body.get("goal") or ""),
+                                    objective=str(body.get("objective") or "web"),
+                                    mode=str(body.get("mode") or "assisted"))),
+    ]
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "AiszxenDashboard/1"

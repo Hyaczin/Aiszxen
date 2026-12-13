@@ -220,11 +220,27 @@ Watch and stop a run; approving/deciding and starting a run are **not** here yet
 - `POST /api/tasks/{id}/stop` body `{ "reason"?: string }` → `{ task_id, stop_requested: true,
   reason, status: "stopping" }`. 404 unknown task; **409** if the task is already terminal.
 
+### Execution (implemented — these run intrusive actions)
+
+The engine stays in charge: a run executes in the background with the approval gate on. Auto-run tier
+is chosen per job by `mode` and is still bounded by the engagement's config ceiling (never intrusive/
+destructive automatically). Human-tier intents park at `waiting_approval`; the operator decides, then
+the run resumes to execute the approved ones.
+
+- `POST /api/tasks` body `{ engagement, target, goal, objective?, mode? }` → `{ task_id, status:
+  "running", mode }`. `mode`: `assisted` (default — every action gated), `semi_auto`, `auto`.
+  **409** on scope/validity/authorisation refusal (not a crash).
+- `POST /api/tasks/{id}/resume` → `{ task_id, status: "running" }`. 404 unknown; 409 if terminal,
+  stopping, or already running.
+- `POST /api/tasks/{id}/decide` body `{ intent_ids: [...], decision: "approved"|"denied", note? }` →
+  `{ task_id, decided, decision, resumed }`. A single id or a group; a group must share one type and
+  one risk, must be a groupable risk, and must be within its cap. **409** while the task is stopping,
+  while a run is in progress, or if an id is not awaiting a decision. On approve, the run resumes to
+  execute. Decisions are recorded with the operator identity and audited.
+
 ## Explicitly NOT in this phase (will 404 / not exist yet)
 
-- Starting or resuming a run; **deciding** (approve/deny) approvals — these execute intrusive actions
-  and await the approval-UX sign-off.
-- Risk plates UI, the auto-run setting and the Settings page it lives on.
+- Risk plates UI, and the Settings page (the per-job `mode` already carries the auto-run choice).
 - Reviewer downloads (buttons absent **and** the server refuses such requests).
 - SSE/WebSocket streaming (the live view polls `/events`).
 
