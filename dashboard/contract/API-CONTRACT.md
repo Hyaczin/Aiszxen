@@ -197,6 +197,24 @@ Returns the raw file(s) for one evidence id and writes an audit entry (actor = t
 operator identity). Until 1b lands, raw files are listed but not openable. Reviewer sessions
 never get this endpoint; the server must refuse it for them.
 
+### `GET /api/engagements/{slug}/targets/{target}/history` — past runs (list)
+`{ engagement, target, runs: [ { run_id, command, profile, status, started_at, ended_at,
+duration_s, units, evidence_count } ] }`. `units` is a `{state: count}` map. Safe fields only —
+no workspace path, no per-attempt output. Mirrors `history TARGET`. Empty `runs` ⇒ "No runs yet".
+
+### `GET /api/engagements/{slug}/targets/{target}/history/{run_id}` — one run, in detail
+`{ engagement, target, run: { run_id, command, profile, status, started_at, ended_at, duration_s,
+safety_ceiling, pinned_address, modules, evidence_count }, units: [ { module_id, unit_key, state,
+attempts, started_at, ended_at, duration_s, detail } ] }`. `detail` is a **redacted** one-line
+outcome. Filesystem paths and raw attempt output are deliberately omitted (that is evidence, behind
+the reveal flow). `404` if the run id is unknown for the target.
+
+### `GET /api/engagements/{slug}/targets/{target}/compare[?from=&to=]` — run-to-run diff
+Mirrors `report compare`, but **read-only**: it does not write a compare artifact to disk. Without
+`from`/`to` it compares the two most recent runs per category. The whole diff (ports, services, web,
+findings) is redacted. Shape follows the engine's comparator plus `{ engagement, target }`; each
+category carries `compared` (bool) and, when false, a `reason`.
+
 ---
 
 ## Contract gap resolutions (G1–G14)
@@ -412,11 +430,21 @@ target, archived engagement, bad value). All writes serialise on the server's sh
 - `POST /api/engagements/{slug}/scope/check` body `{ value, resolve? }` → `{ engagement, value,
   in_scope, reasons, warnings }`. **Read-only** (makes no change); mirrors `scope check`. Use it to
   preview a decision before adding a target or rule.
+- `POST /api/findings/{finding_id}/mark` body `{ classification, note? }` → `{ finding_id,
+  classification, effective_classification, marked: true }`. Mirrors `findings mark`. `classification`
+  is one of `confirmed_observation | potential_vulnerability | unverified_hypothesis | false_positive
+  | requires_manual_validation`, or `"clear"` to drop the analyst override (then
+  `effective_classification` falls back to the rule's own classification). The analyst decision is
+  kept across re-assessments. `409` on an unknown classification; `404` on an unknown finding.
 
 ## Explicitly NOT in this phase (will 404 / not exist yet)
 
 - Risk plates UI, and the Settings page (the per-job `mode` already carries the auto-run choice).
 - Reviewer downloads (buttons absent **and** the server refuses such requests).
+- **Report file export** (writing `md`/`html`/`json` report files, as `report TARGET` does). The
+  dashboard already *renders* the report model (`/report`) and the compare diff (`/compare`) in the
+  browser; emitting downloadable report files is download-adjacent, so it waits on the same owner
+  decision as reviewer downloads.
 - SSE/WebSocket streaming (the live view polls `/events`).
 
 ## Conventions

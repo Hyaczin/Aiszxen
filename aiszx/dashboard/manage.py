@@ -16,7 +16,10 @@ import threading
 from typing import Any
 
 from aiszx.app import AppContext
+from aiszx.assessment.model import CLASSIFICATIONS
+from aiszx.core.audit import record_event
 from aiszx.core.errors import AiszxError, NotFoundError
+from aiszx.core.timeutil import iso
 from aiszx.dashboard.live import LiveConflict, LiveNotFound
 from aiszx.targets.scope import EXCLUDE, INCLUDE
 from aiszx.targets.identity import normalise_target
@@ -183,6 +186,31 @@ class ManageService:
             return {"engagement": eng.slug, "value": value,
                     "in_scope": decision.in_scope, "reasons": list(decision.reasons),
                     "warnings": list(decision.warnings)}
+
+    # -- findings -----------------------------------------------------------
+    def mark_finding(self, finding_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Record an analyst classification on a finding (kept across re-assessments) — mirrors
+        `findings mark`. `classification` is one of CLASSIFICATIONS or "clear" to drop the override."""
+        classification = str(body.get("classification") or "").strip()
+        allowed = (*CLASSIFICATIONS, "clear")
+        if classification not in allowed:
+            raise LiveConflict(f"classification must be one of {', '.join(allowed)}")
+        note = _s(body, "note")
+        with self._lock:
+            row = self.app.db.query_one(
+                "SELECT id, target_id, classification FROM findings WHERE id = ?", (finding_id.strip(),))
+            if row is None:
+                raise LiveNotFound(f"finding {finding_id} not found")
+            value = None if classification == "clear" else classification
+            with self.app.db.transaction():
+                self.app.db.execute(
+                    "UPDATE findings SET analyst_classification = ?,"
+                    " analyst_notes = COALESCE(?, analyst_notes), analyst_updated_at = ? WHERE id = ?",
+                    (value, note, iso(), row["id"]))
+                record_event(self.app.db, "finding.mark", actor=self.app.actor,
+                             target_id=row["target_id"], finding=row["id"], classification=value, note=note)
+            return {"finding_id": row["id"], "classification": value,
+                    "effective_classification": value or row["classification"], "marked": True}
 
 
 def _s(body: dict[str, Any], key: str) -> str | None:

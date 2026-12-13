@@ -8,12 +8,16 @@ timestamps — never tool output — so they are safe without a report build.
 
 from __future__ import annotations
 
+import json
 import threading
 from typing import Any
 
 from aiszx.app import AppContext
+from aiszx.assessment.coverage import duration_seconds
 from aiszx.core.errors import AiszxError
+from aiszx.orchestrator.state import ExecutionStore
 from aiszx.reporting.builder import ReportBuilder
+from aiszx.reporting.redact import Redactor
 from aiszx.reporting.settings import load_report_settings
 
 SEVERITIES = ("info", "low", "medium", "high", "critical")
@@ -57,6 +61,7 @@ class DashboardService:
         # is serialised through this lock. When the server runs both services over the same connection
         # it passes a single shared lock so a read and a live call can never touch it concurrently.
         self._lock = lock or threading.Lock()
+        self._redactor = Redactor()  # for history/compare, which read raw store rows (not the report model)
 
     # -- helpers ------------------------------------------------------------
     def _engagement(self, slug: str):
@@ -290,3 +295,74 @@ class DashboardService:
             raw_files = [{"id": f"kind_{k}", "kind": k, "count": n, "revealable": True}
                          for k, n in sorted(raw_counts.items())]
             return {"from_report": from_report, "raw_files": raw_files}
+
+    # -- history & compare (parity with `history` and `report compare`) -----
+    def target_history(self, slug: str, target_raw: str) -> dict[str, Any]:
+        """A target's past runs — the run list `history TARGET` shows. Safe fields only: no workspace
+        paths, no per-attempt output (those live in the run detail, redacted)."""
+        with self._lock:
+            eng = self._engagement(slug)
+            target = self._target(eng, target_raw)
+            store = ExecutionStore(self.app.db)
+            runs = []
+            for r in store.executions_for_target(target.id):
+                runs.append({
+                    "run_id": r["run_id"], "command": r["command"], "profile": r["profile"],
+                    "status": (r["status"] or "").lower(),
+                    "started_at": r["started_at"], "ended_at": r["ended_at"],
+                    "duration_s": duration_seconds(r["started_at"], r["ended_at"]),
+                    "units": json.loads(r["summary_json"] or "{}"),  # state -> count
+                    "evidence_count": store.evidence_count(r["id"]),
+                })
+            return {"engagement": eng.slug, "target": target.canonical, "runs": runs}
+
+    def target_run(self, slug: str, target_raw: str, run_id: str) -> dict[str, Any]:
+        """One past run in detail: its modules/units with a redacted one-line outcome. Filesystem
+        paths and raw attempt output are deliberately omitted (that is evidence, behind reveal)."""
+        with self._lock:
+            eng = self._engagement(slug)
+            target = self._target(eng, target_raw)
+            store = ExecutionStore(self.app.db)
+            ex = store.find_run(target.id, run_id)
+            if ex is None:
+                raise NotFound(f"run {run_id!r} not found for {target.canonical}")
+            snapshot = json.loads(ex["config_snapshot"] or "{}")
+            units = []
+            for u in store.units(ex["id"]):
+                detail = u["summary"] or u["error_message"] or u["skip_reason"] or ""
+                units.append({
+                    "module_id": u["module_id"], "unit_key": u["unit_key"], "state": u["state"],
+                    "attempts": u["attempt"],
+                    "started_at": u["started_at"], "ended_at": u["ended_at"],
+                    "duration_s": duration_seconds(u["started_at"], u["ended_at"]),
+                    "detail": self._redactor.text(detail),  # summaries/errors are raw -> redact
+                })
+            return {
+                "engagement": eng.slug, "target": target.canonical,
+                "run": {
+                    "run_id": ex["run_id"], "command": ex["command"], "profile": ex["profile"],
+                    "status": (ex["status"] or "").lower(),
+                    "started_at": ex["started_at"], "ended_at": ex["ended_at"],
+                    "duration_s": duration_seconds(ex["started_at"], ex["ended_at"]),
+                    "safety_ceiling": snapshot.get("ceiling"),
+                    "pinned_address": ex["pinned_address"],
+                    "modules": snapshot.get("modules") or [],
+                    "evidence_count": store.evidence_count(ex["id"]),
+                },
+                "units": units,
+            }
+
+    def target_compare(self, slug: str, target_raw: str,
+                       from_run: str | None = None, to_run: str | None = None) -> dict[str, Any]:
+        """What changed between two runs (ports, services, web, findings). Read-only: unlike
+        `report compare`, it does NOT write a compare artifact to disk. The whole diff is redacted."""
+        from aiszx.reporting.compare import Comparator
+        with self._lock:
+            eng = self._engagement(slug)
+            target = self._target(eng, target_raw)
+            try:
+                result = Comparator(self.app.db, target.id).compare(from_run, to_run)
+            except AiszxError as exc:
+                raise NotFound(str(exc)) from exc
+            result = {"engagement": eng.slug, "target": target.canonical, **result}
+            return self._redactor.value(result)

@@ -10,6 +10,9 @@ Routes (see ``dashboard/contract/API-CONTRACT.md``):
     GET /api/engagements/{slug}/targets/{target}/report
     GET /api/engagements/{slug}/targets/{target}/findings[?severity=&confidence=&classification=]
     GET /api/engagements/{slug}/targets/{target}/evidence
+    GET /api/engagements/{slug}/targets/{target}/history            past runs (list)
+    GET /api/engagements/{slug}/targets/{target}/history/{run_id}   one run in detail (redacted)
+    GET /api/engagements/{slug}/targets/{target}/compare[?from=&to=] run-to-run diff (redacted)
     GET  /api/tasks[?engagement=&target=]         live: offensive tasks
     GET  /api/tasks/{id}                          live: task state
     GET  /api/tasks/{id}/events[?after=&limit=]   live: event log (cursor-polled)
@@ -29,6 +32,7 @@ Routes (see ``dashboard/contract/API-CONTRACT.md``):
     POST /api/engagements/{slug}/scope               manage: add an include/exclude scope rule
     POST /api/engagements/{slug}/scope/remove        manage: remove a scope rule
     POST /api/engagements/{slug}/scope/check         manage: check a value against scope (read-only)
+    POST /api/findings/{finding_id}/mark             manage: record an analyst classification
     GET /  (+ static assets)  -> the built frontend in <dir>, if present; else a JSON hint.
 
 These run intrusive actions through the engine's own approval gate. Live updates use short-polling,
@@ -91,6 +95,13 @@ def _routes(svc: DashboardService) -> list[tuple[re.Pattern, Callable[..., dict[
          lambda m, q: svc.target_findings(_dec(m["slug"]), _dec(m["target"]), q)),
         (re.compile(rf"^/api/engagements/{_ENG}/targets/{_TGT}/evidence$"),
          lambda m, q: svc.target_evidence(_dec(m["slug"]), _dec(m["target"]))),
+        (re.compile(rf"^/api/engagements/{_ENG}/targets/{_TGT}/history/(?P<run>[^/]+)$"),
+         lambda m, q: svc.target_run(_dec(m["slug"]), _dec(m["target"]), _dec(m["run"]))),
+        (re.compile(rf"^/api/engagements/{_ENG}/targets/{_TGT}/history$"),
+         lambda m, q: svc.target_history(_dec(m["slug"]), _dec(m["target"]))),
+        (re.compile(rf"^/api/engagements/{_ENG}/targets/{_TGT}/compare$"),
+         lambda m, q: svc.target_compare(_dec(m["slug"]), _dec(m["target"]),
+                                         _q1(q, "from"), _q1(q, "to"))),
         (re.compile(rf"^/api/engagements/{_ENG}$"),
          lambda m, q: svc.engagement_detail(_dec(m["slug"]))),
         (re.compile(r"^/api/engagements$"),
@@ -174,6 +185,8 @@ def make_handler(svc: DashboardService, live: LiveService, manage: ManageService
                                     goal=str(body.get("goal") or ""),
                                     objective=str(body.get("objective") or "web"),
                                     mode=str(body.get("mode") or "assisted"))),
+        (re.compile(r"^/api/findings/(?P<finding>[^/]+)/mark$"),
+         lambda m, body: manage.mark_finding(_dec(m["finding"]), body)),
     ] + _manage_routes(manage)
 
     class Handler(BaseHTTPRequestHandler):

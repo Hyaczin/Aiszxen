@@ -782,3 +782,84 @@ def test_http_rejects_cross_origin_get(app):
         assert status == 403 and body["error"] == "forbidden"
     finally:
         httpd.server_close()
+
+
+# -- findings mark + history + compare (parity slice) -----------------------
+
+def _add_finding(app, fid: str = "F-test0001", classification: str = "potential_vulnerability") -> str:
+    eng = app.engagements().find("default")
+    target = app.targets().find(eng, TARGET)
+    app.db.conn.execute(
+        "INSERT INTO findings (id, target_id, fingerprint, rule_id, title, description, severity,"
+        " confidence, classification, first_seen_at, last_seen_at)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        (fid, target.id, fid + "-fp", "rule.x", "Test finding", "desc", "high",
+         "medium", classification, "2026-12-12T00:00:00Z", "2026-12-12T00:00:00Z"))
+    app.db.conn.commit()
+    return fid
+
+
+def test_manage_mark_finding_sets_and_clears(manage, app):
+    fid = _add_finding(app)
+    out = manage.mark_finding(fid, {"classification": "false_positive", "note": "benign"})
+    assert out["marked"] is True and out["classification"] == "false_positive"
+    assert out["effective_classification"] == "false_positive"
+    row = app.db.query_one("SELECT analyst_classification, analyst_notes FROM findings WHERE id = ?", (fid,))
+    assert row["analyst_classification"] == "false_positive" and row["analyst_notes"] == "benign"
+    # clear -> override dropped, effective falls back to the rule's classification
+    cleared = manage.mark_finding(fid, {"classification": "clear"})
+    assert cleared["classification"] is None
+    assert cleared["effective_classification"] == "potential_vulnerability"
+
+
+def test_manage_mark_finding_rejects_bad_classification(manage, app):
+    fid = _add_finding(app, fid="F-test0002")
+    with pytest.raises(LiveConflict):
+        manage.mark_finding(fid, {"classification": "nonsense"})
+
+
+def test_manage_mark_unknown_finding_is_not_found(manage):
+    with pytest.raises(LiveNotFound):
+        manage.mark_finding("F-nope", {"classification": "false_positive"})
+
+
+def test_target_history_lists_runs(svc, app):
+    assert svc.target_history("default", TARGET)["runs"] == []
+    _add_execution(app, "COMPLETED")
+    hist = svc.target_history("default", TARGET)
+    assert hist["target"] == TARGET
+    assert [r["run_id"] for r in hist["runs"]] == ["R-COMPLETED"]
+    assert hist["runs"][0]["status"] == "completed" and "duration_s" in hist["runs"][0]
+    # no filesystem path leaks into the list
+    assert "workspace_path" not in hist["runs"][0]
+
+
+def test_target_run_detail_and_unknown(svc, app):
+    _add_execution(app, "COMPLETED")
+    run = svc.target_run("default", TARGET, "R-COMPLETED")
+    assert run["run"]["run_id"] == "R-COMPLETED" and run["run"]["status"] == "completed"
+    assert run["units"] == []  # none seeded
+    assert "workspace_path" not in run["run"]  # path never exposed
+    with pytest.raises(NotFound):
+        svc.target_run("default", TARGET, "R-nope")
+
+
+def test_target_compare_returns_redacted_dict(svc, app):
+    _add_execution(app, "COMPLETED")
+    out = svc.target_compare("default", TARGET)
+    assert out["target"] == TARGET and out["engagement"] == "default"
+
+
+def test_http_mark_finding_endpoint(app):
+    fid = _add_finding(app, fid="F-http0001")
+    httpd = serve(app, host="127.0.0.1", port=0)
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        status, body = _serve_one(httpd, f"{base}/api/findings/{fid}/mark", method="POST",
+                                  body=b'{"classification":"false_positive"}')
+        assert status == 200 and body["marked"] is True
+        # and a GET history endpoint is wired
+        status, _ = _serve_one(httpd, f"{base}/api/engagements/default/targets/{TARGET}/history")
+        assert status == 200
+    finally:
+        httpd.server_close()
