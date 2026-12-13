@@ -25,7 +25,9 @@ def register(sub: argparse._SubParsersAction, common: argparse.ArgumentParser) -
 
 
 def cmd_dashboard(ctx: AppContext, args: argparse.Namespace) -> int:
-    ctx.open_db()  # fail fast with a clear message if the data dir is not initialised
+    # Open cross-thread: the server is threaded (so idle browser sockets can't starve requests) and
+    # serialises all access with one lock, so sqlite's single-thread guard would only get in the way.
+    ctx.open_db(allow_cross_thread=True)  # also fails fast if the data dir is not initialised
 
     static_dir = None
     if args.static:

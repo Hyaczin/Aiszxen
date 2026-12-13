@@ -31,9 +31,12 @@ def _zero_sev() -> dict[str, int]:
 class DashboardService:
     """Read-only views over the engine. One instance per server; DB access is serialised."""
 
-    def __init__(self, app: AppContext) -> None:
+    def __init__(self, app: AppContext, *, lock: "threading.Lock | None" = None) -> None:
         self.app = app
-        self._lock = threading.Lock()  # sqlite connection has thread affinity; serialise all access
+        # One SQLite connection is shared across the threaded server's handler threads; every access
+        # is serialised through this lock. When the server runs both services over the same connection
+        # it passes a single shared lock so a read and a live call can never touch it concurrently.
+        self._lock = lock or threading.Lock()
 
     # -- helpers ------------------------------------------------------------
     def _engagement(self, slug: str):
@@ -113,6 +116,11 @@ class DashboardService:
                         ref["file_count"] = len(files)
         for e in model.get("evidence", {}).get("entries", []):
             e.pop("path", None)
+        # web.screenshots carry a filesystem path to the screenshot evidence FILE, whose name can
+        # itself be a secret; drop it (web.resources[].path is a discovered URL path, not a file, so
+        # it stays). The author-written description is safe and kept so the UI can list the shot.
+        for shot in model.get("web", {}).get("screenshots", []) or []:
+            shot.pop("path", None)
         for fam in model.get("enumeration", {}).get("families", []):
             for unit in fam.get("units", []):
                 files = unit.pop("evidence", None)
@@ -194,6 +202,8 @@ class DashboardService:
             # Enrich with the scope tri-state the dashboard renders (critic blocker 3).
             state = self._scope_state(tm, target)
             model.setdefault("scope", {})["state"] = state
+            # Target-level "checked" (G17): same meaning as the engagement detail — at least one run.
+            model.setdefault("target", {})["checked"] = bool(self._runs_for_target(target.id, limit=1))
             ports = model.get("ports", {}).get("entries", [])
             for p in ports:
                 # Ports live under an in-scope target; within it they inherit its scope. "checked"

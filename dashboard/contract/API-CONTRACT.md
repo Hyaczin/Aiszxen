@@ -114,11 +114,26 @@ Enrichments and safety transforms the dashboard applies (not in the raw engine m
 - **`scope.state`** — the tri-state (`in_scope` / `out_of_scope` / `undecided`). The engine's own
   `scope.decision.in_scope` is only boolean; `state` is where "undecided" lives (an unresolved
   hostname, or no scope decision). Render from `scope.state`, not from `decision.in_scope`.
-- **`ports.entries[].scope` / `.checked`** — each port carries the tri-state (inherited from the
-  target) and a `checked` boolean.
+- **`target.checked`** (G17) — boolean: the target has at least one run. Same meaning as the
+  engagement detail's per-target `checked`.
+- **`ports.entries[].scope` / `.checked`** — each port carries the tri-state **inherited from the
+  target** (so a port under an in-scope target is `in_scope`, even when uncertain/unprobed — see
+  `udp/161` in the sample, G19) and a `checked` boolean (a service was identified on it).
 - **Finding evidence carries `file_count`, never `files`.** A raw file name may itself be a secret,
   so the server replaces the path list with a count. Opening files is reveal (1b).
 - The `evidence` section's entries have **no `path`** (same reason); use the evidence endpoint.
+- **`web.screenshots[]` carry no `path`** (G18) — a screenshot's on-disk filename can itself be a
+  secret, so only the author-written `description` is served; the image is reveal (1b). Note
+  `web.resources[].path` is a discovered **URL** path, not a file, and *is* shown.
+
+`scope` detail fields (shown read-only; all already redacted):
+- **`scope.decision`** — the engine's decision object: `{ in_scope: bool, reasons: [string] }`.
+- **`scope.at_execution`** (G15) — a **list**, one record per run (`{ run_id, in_scope, rules_changed }`),
+  not a boolean. The UI need not show it.
+- **`scope.changed_since`** (G15) — a **list** of run ids whose rules differed from the current scope;
+  empty list means unchanged (it is not a boolean).
+- Other descriptive fields present and safe to show if useful: `web.technologies`,
+  `scope.decision.reasons`, `target.notes`, `engagement.rules_of_engagement` (G18).
 
 ### `GET /api/engagements/{slug}/targets/{target}/findings` — Results (convenience, filterable)
 Same finding objects as `report.findings.groups[].entries`, flattened, with query filters for
@@ -199,6 +214,16 @@ G6–G13 are **deferred within phase one** (each has a non-inventing fallback; n
 **Clarification (sample note):** `checked` on a port means a service was identified on it. A finding can
 exist on a port whose service-enumeration module has not run (`coverage … not_run`) — findings also come
 from recon and scripts, so "has a finding" and "fully enumerated" are independent.
+
+G15–G19 (found during the read-only frontend build) are **fixed** in the contract above and the samples:
+- **G15** `scope.at_execution` and `scope.changed_since` are **lists**, not booleans (documented and
+  corrected in the sample).
+- **G16** the overview sample now carries `checked_targets` (matching the endpoint, G6).
+- **G17** the target report now carries `target.checked`.
+- **G18** `web.screenshots[]` is stripped of its filesystem `path` (a filename can be secret); the other
+  previously-undocumented fields (`web.technologies`, `scope.decision.reasons`, `target.notes`,
+  `engagement.rules_of_engagement`) are redacted text, safe to show, now documented.
+- **G19** ports inherit the target's scope; the sample's `udp/161` is `in_scope` (not `undecided`).
 
 ## Live phase — read model + Stop (implemented; polling, not SSE)
 

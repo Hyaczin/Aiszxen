@@ -50,9 +50,11 @@ class LiveConflict(AiszxError):
 
 
 class LiveService:
-    def __init__(self, app: AppContext, *, runs: RunManager | None = None) -> None:
+    def __init__(self, app: AppContext, *, runs: RunManager | None = None,
+                 lock: "threading.Lock | None" = None) -> None:
         self.app = app
-        self._lock = threading.Lock()
+        # Shared with DashboardService when both serve over one connection (see its note).
+        self._lock = lock or threading.Lock()
         self._redactor = Redactor()
         self._runs = runs or RunManager(app.config.data_dir, app.config.user_config_dir)
 

@@ -28,7 +28,8 @@ import json
 import re
 import urllib.parse
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 
@@ -227,9 +228,17 @@ def _content_type(path: Path) -> str:
 
 
 def serve(app: AppContext, *, host: str = "127.0.0.1", port: int = 8787,
-          static_dir: Path | None = None, dev_cors: bool = False) -> HTTPServer:
-    """Build and return a running-capable HTTPServer. Caller invokes serve_forever()."""
-    svc = DashboardService(app)
-    live = LiveService(app)
+          static_dir: Path | None = None, dev_cors: bool = False) -> ThreadingHTTPServer:
+    """Build and return a running-capable server. Caller invokes serve_forever().
+
+    Threaded so a browser's idle keep-alive/preconnect sockets cannot starve real requests (a plain
+    single-threaded HTTPServer hangs under Chrome). Both services share ONE SQLite connection and ONE
+    lock, so handler threads serialise every DB access rather than touching the connection concurrently.
+    """
+    db_lock = threading.Lock()
+    svc = DashboardService(app, lock=db_lock)
+    live = LiveService(app, lock=db_lock)
     handler = make_handler(svc, live, static_dir, dev_cors=dev_cors, actor=app.actor)
-    return HTTPServer((host, port), handler)
+    httpd = ThreadingHTTPServer((host, port), handler)
+    httpd.daemon_threads = True  # don't let lingering handler threads block interpreter shutdown
+    return httpd

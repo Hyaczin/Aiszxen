@@ -13,16 +13,19 @@
   "engagement": { "slug": "htb-labs", "name": "HTB labs" },
   "scope": {
     "state": "in_scope",
-    "decision": { "in_scope": true },
+    "decision": { "in_scope": true, "reasons": ["matches include 10.10.11.42"] },
     "includes": [ { "action": "include", "value": "10.10.11.42" } ],
     "excludes": [],
-    "at_execution": true,
-    "changed_since": false
+    "at_execution": [
+      { "run_id": "R-20261211-2", "in_scope": true, "rules_changed": false }
+    ],
+    "changed_since": []
   },
   "target": {
     "canonical": "10.10.11.42",
     "kind": "ipv4",
     "status": "active",
+    "checked": true,
     "source": "manual",
     "created_at": "2026-12-11T19:40:00Z",
     "hostnames": ["lab-host.htb"],
@@ -48,7 +51,7 @@
       { "protocol": "tcp", "port": 445, "state": "open", "reason": "syn-ack", "uncertain": false,
         "service": "smb",  "scope": "in_scope", "checked": true,  "run_id": "R-20261211-2" },
       { "protocol": "udp", "port": 161, "state": "open|filtered", "reason": "no-response", "uncertain": true,
-        "service": "snmp", "scope": "undecided", "checked": false, "run_id": "R-20261211-2" }
+        "service": null, "scope": "in_scope", "checked": false, "run_id": "R-20261211-2" }
     ],
     "coverage": [
       { "protocol": "tcp", "scanned": true,  "run_id": "R-20261211-2", "profile": "default" },
@@ -71,7 +74,9 @@
   },
   "web": {
     "endpoints": [ { "url": "http://10.10.11.42/", "status": 200, "title": "Lab Host", "server": "Apache/2.4.52", "set_cookie": "session=[REDACTED]" } ],
-    "resources": [ { "path": "/admin/", "status": 401 }, { "path": "/.git/", "status": 200 } ]
+    "resources": [ { "path": "/admin/", "status": 401 }, { "path": "/.git/", "status": 200 } ],
+    "technologies": [ { "endpoint": "http://10.10.11.42/", "name": "Apache httpd", "version": "2.4.52", "source": "banner", "confidence": "high" } ],
+    "screenshots": [ { "description": "Login page at /admin/" } ]
   },
   "enumeration": {
     "families": [

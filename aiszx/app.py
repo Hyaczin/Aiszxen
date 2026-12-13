@@ -50,13 +50,13 @@ class AppContext:
         cfg = load_config(user_config_dir=config_dir, data_dir=data_dir, env=env)
         return cls(config=cfg, layout=WorkspaceLayout(cfg.data_dir, cfg.workspace), actor=current_actor(), assume_yes=assume_yes)
 
-    def open_db(self, *, migrate_schema: bool = False) -> Database:
+    def open_db(self, *, migrate_schema: bool = False, allow_cross_thread: bool = False) -> Database:
         if self._db is not None:
             return self._db
         path = self.config.db_path
         if not migrate_schema and not path.exists():
             raise AiszxError(f"Aiszxen is not initialised at {self.config.data_dir}; run `python3 pentest.py init` first")
-        db = Database(path).connect()
+        db = Database(path, check_same_thread=not allow_cross_thread).connect()
         try:
             if migrate_schema:
                 self.migration = migrate(db)

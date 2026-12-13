@@ -28,7 +28,9 @@ def app(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
     ctx = AppContext.create(data_dir=tmp_path / "data", config_dir=tmp_path / "cfg")
     ctx.layout.ensure_data_dir()
-    ctx.open_db(migrate_schema=True)
+    # Cross-thread like the real `dashboard` command: the server is threaded and serialises DB
+    # access with one lock, so handler threads may touch the connection the fixture created.
+    ctx.open_db(migrate_schema=True, allow_cross_thread=True)
     eng, _ = ctx.engagements().ensure("default")
     ctx.scope().add(eng, "10.129.0.0/16")
     ctx.targets().add("default", TARGET)
@@ -116,6 +118,10 @@ def test_hide_raw_paths_strips_names_to_counts():
         "evidence": {"entries": [{"id": "e1", "kind": "raw", "path": "runs/R1/raw/scan.txt"}]},
         "enumeration": {"families": [{"family": "smb", "units": [
             {"module": "smb.enum", "unit": "shares", "evidence": ["enum/smb/shares.txt", "enum/smb/pol.txt"]}]}]},
+        # web.screenshots path is a filesystem path to the evidence FILE (G18); web.resources path is
+        # a discovered URL path and must be kept.
+        "web": {"screenshots": [{"path": "web/shot-admin-token.png", "description": "login page"}],
+                "resources": [{"url": "http://h/admin", "path": "/admin", "status_code": 200}]},
     }
     out = DashboardService._hide_raw_paths(model)
     ref = out["findings"]["groups"][0]["entries"][0]["evidence"][0]
@@ -124,6 +130,10 @@ def test_hide_raw_paths_strips_names_to_counts():
     assert "path" not in out["evidence"]["entries"][0]
     unit = out["enumeration"]["families"][0]["units"][0]
     assert "evidence" not in unit and unit["evidence_count"] == 2
+    # screenshot file path gone, description kept; the URL-path resource is untouched.
+    shot = out["web"]["screenshots"][0]
+    assert "path" not in shot and shot["description"] == "login page"
+    assert out["web"]["resources"][0]["path"] == "/admin"
 
 
 # -- live phase (read model + stop) -----------------------------------------
@@ -300,8 +310,8 @@ def test_start_rejects_bad_mode(app):
 # -- HTTP server ------------------------------------------------------------
 
 def _serve_one(httpd, url: str, *, method: str = "GET", body: bytes | None = None) -> tuple[int, dict]:
-    """Issue one request from a client thread while the server handles it on THIS (main) thread,
-    so the sqlite connection is only ever touched by the thread that created it."""
+    """Issue one request from a client thread and let the (threaded) server handle it. The app is
+    opened cross-thread and all DB access is serialised by the server's shared lock."""
     captured: dict = {}
 
     def client():
