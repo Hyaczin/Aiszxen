@@ -50,6 +50,13 @@ def _rule_dict(r) -> dict[str, Any]:
     return {"action": r.action, "type": r.rule_type, "value": r.value, "note": r.note}
 
 
+def _profile(value: str | None) -> str | None:
+    """A run's profile, or null when it has none. The engine stores the literal sentinel ``"-"`` for
+    commands with no scan profile (report, assess); the API reports that as ``null`` (G35), matching the
+    'null when absent' convention so the frontend needs no special-case for the dash."""
+    return value if value and value != "-" else None
+
+
 def scope_state(tm, target) -> str:
     """Scope tri-state the contract requires: in_scope / out_of_scope / undecided.
     Shared by the read API and the live API so one definition serves both."""
@@ -320,11 +327,14 @@ class DashboardService:
             runs = []
             for r in store.executions_for_target(target.id):
                 runs.append({
-                    "run_id": r["run_id"], "command": r["command"], "profile": r["profile"],
+                    "run_id": r["run_id"], "command": r["command"], "profile": _profile(r["profile"]),
                     "status": (r["status"] or "").lower(),
                     "started_at": r["started_at"], "ended_at": r["ended_at"],
                     "duration_s": duration_seconds(r["started_at"], r["ended_at"]),
-                    "units": json.loads(r["summary_json"] or "{}"),  # state -> count
+                    # The run's own summary counts; keys depend on the command (G35) — for a scan these
+                    # are module-execution states (COMPLETED/FAILED/…), for report {findings, files}, etc.
+                    # NOT the per-unit list (that is run-detail's `units`).
+                    "summary": json.loads(r["summary_json"] or "{}"),
                     "evidence_count": store.evidence_count(r["id"]),
                 })
             return {"engagement": eng.slug, "target": target.canonical, "runs": runs}
@@ -353,7 +363,7 @@ class DashboardService:
             return {
                 "engagement": eng.slug, "target": target.canonical,
                 "run": {
-                    "run_id": ex["run_id"], "command": ex["command"], "profile": ex["profile"],
+                    "run_id": ex["run_id"], "command": ex["command"], "profile": _profile(ex["profile"]),
                     "status": (ex["status"] or "").lower(),
                     "started_at": ex["started_at"], "ended_at": ex["ended_at"],
                     "duration_s": duration_seconds(ex["started_at"], ex["ended_at"]),

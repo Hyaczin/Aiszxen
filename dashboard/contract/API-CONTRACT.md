@@ -199,8 +199,13 @@ never get this endpoint; the server must refuse it for them.
 
 ### `GET /api/engagements/{slug}/targets/{target}/history` — past runs (list)
 `{ engagement, target, runs: [ { run_id, command, profile, status, started_at, ended_at,
-duration_s, units, evidence_count } ] }`. `units` is a `{state: count}` map. Safe fields only —
-no workspace path, no per-attempt output. Mirrors `history TARGET`. Empty `runs` ⇒ "No runs yet".
+duration_s, summary, evidence_count } ] }`. **`summary`** (G35) is the run's own count map, and its
+**keys depend on the command** — for a scan they are module-execution states (`COMPLETED`, `FAILED`, …);
+for `report` they are `{ findings, files }`; for `assess`, `{ findings, … }`. It is **not** a fixed
+`{state: count}` map, and not the per-unit list (that is the detail endpoint's `units`). Render it
+generically (label → count). `profile` is `null` when the command has none (`report`/`assess`) — never
+the literal `"-"`. Safe fields only — no workspace path, no per-attempt output. Mirrors `history TARGET`.
+Empty `runs` ⇒ "No runs yet".
 
 ### `GET /api/engagements/{slug}/targets/{target}/history/{run_id}` — one run, in detail
 `{ engagement, target, run: { run_id, command, profile, status, started_at, ended_at, duration_s,
@@ -364,6 +369,11 @@ G30–G33 (found during the phase-2 frontend build) are **fixed** in the contrac
 - **G33** `/report/location`: `directory` is **absolute** and always present (even when `exists` is
   false); report file names come from the engine as `report.<ext>`; `generate_hint` is the exact,
   copy-pasteable CLI command (see B1 above).
+- **G35** `/history` list: the per-run count field is named **`summary`** (not `units` — that name is
+  the detail endpoint's per-unit list) and its keys are **command-dependent** (scan = module-execution
+  states; `report` = `{findings, files}`; etc.), so render it generically. `profile` is normalised to
+  `null` for commands with none (`report`/`assess`); the endpoint never returns the engine's `"-"`
+  sentinel. Same normalisation on the detail endpoint's `run.profile`.
 
 **Bugs found in review and fixed (B1/B2):**
 - **B1** `/report/location` `generate_hint` now includes `-e <slug>` always and `--data-dir <path>` when

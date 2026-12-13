@@ -834,6 +834,23 @@ def test_target_history_lists_runs(svc, app):
     assert "workspace_path" not in hist["runs"][0]
 
 
+def test_history_summary_keys_are_command_dependent_and_profile_dash_is_null(svc, app):
+    """G35: the per-run count field is `summary` (not `units`) and keeps command-specific keys; a
+    report run's profile sentinel '-' is reported as null."""
+    eng = app.engagements().find("default")
+    target = app.targets().find(eng, TARGET)
+    app.db.conn.execute(
+        "INSERT INTO executions (id, run_id, engagement_id, target_id, command, profile, status,"
+        " config_fingerprint, config_snapshot, framework_version, workspace_path, started_at, ended_at,"
+        " summary_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("X-rep", "R-report", eng.id, target.id, "report", "-", "COMPLETED", "fp", "{}", "0",
+         "runs/R-report", "2026-12-12T00:00:00Z", "2026-12-12T00:01:00Z", '{"files": 3, "findings": 0}'))
+    run = next(r for r in svc.target_history("default", TARGET)["runs"] if r["run_id"] == "R-report")
+    assert run["summary"] == {"files": 3, "findings": 0}  # keys passed through, not forced to states
+    assert "units" not in run  # the list endpoint no longer uses the misleading name
+    assert run["profile"] is None  # '-' sentinel -> null
+
+
 def test_target_run_detail_and_unknown(svc, app):
     _add_execution(app, "COMPLETED")
     run = svc.target_run("default", TARGET, "R-COMPLETED")
