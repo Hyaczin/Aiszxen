@@ -69,6 +69,31 @@ def test_engagement_detail_scope_and_no_runs(svc):
     assert detail["coverage_summary"] == {"open": 0, "total": 0}
 
 
+def _add_execution(app, status: str) -> None:
+    eng = app.engagements().find("default")
+    target = app.targets().find(eng, TARGET)
+    app.db.conn.execute(
+        "INSERT INTO executions (id, run_id, engagement_id, target_id, command, profile, status,"
+        " config_fingerprint, config_snapshot, framework_version, workspace_path, started_at, ended_at)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (f"X-{status}", f"R-{status}", eng.id, target.id, "full", "default", status,
+         "fp", "{}", "0", f"runs/R-{status}", "2026-12-12T00:00:00Z",
+         None if status == "RUNNING" else "2026-12-12T00:10:00Z"))
+
+
+def test_checked_requires_completed_run_not_just_any_run(svc, app):
+    """G20: one definition of checked everywhere — a COMPLETED run, not a failed or running one."""
+    _add_execution(app, "FAILED")
+    _add_execution(app, "RUNNING")
+    assert svc.overview()["engagements"][0]["checked_targets"] == 0
+    assert svc.engagement_detail("default")["targets"][0]["checked"] is False
+    assert svc.target_report("default", TARGET)["target"]["checked"] is False
+    _add_execution(app, "COMPLETED")
+    assert svc.overview()["engagements"][0]["checked_targets"] == 1
+    assert svc.engagement_detail("default")["targets"][0]["checked"] is True
+    assert svc.target_report("default", TARGET)["target"]["checked"] is True
+
+
 def test_unknown_engagement_raises_not_found(svc):
     with pytest.raises(NotFound):
         svc.engagement_detail("does-not-exist")

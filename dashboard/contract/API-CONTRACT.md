@@ -114,8 +114,10 @@ Enrichments and safety transforms the dashboard applies (not in the raw engine m
 - **`scope.state`** — the tri-state (`in_scope` / `out_of_scope` / `undecided`). The engine's own
   `scope.decision.in_scope` is only boolean; `state` is where "undecided" lives (an unresolved
   hostname, or no scope decision). Render from `scope.state`, not from `decision.in_scope`.
-- **`target.checked`** (G17) — boolean: the target has at least one run. Same meaning as the
-  engagement detail's per-target `checked`.
+- **`target.checked`** (G17/G20) — boolean: the target has at least one **completed** run. Same
+  meaning everywhere it appears (engagement-detail per-target `checked`, overview `checked_targets`):
+  a target with only a failed or still-running run is **not** checked (no coverage), so it reads
+  "not yet checked", never "0 findings".
 - **`ports.entries[].scope` / `.checked`** — each port carries the tri-state **inherited from the
   target** (so a port under an in-scope target is `in_scope`, even when uncertain/unprobed — see
   `udp/161` in the sample, G19) and a `checked` boolean (a service was identified on it).
@@ -224,6 +226,9 @@ G15–G19 (found during the read-only frontend build) are **fixed** in the contr
   previously-undocumented fields (`web.technologies`, `scope.decision.reasons`, `target.notes`,
   `engagement.rules_of_engagement`) are redacted text, safe to show, now documented.
 - **G19** ports inherit the target's scope; the sample's `udp/161` is `in_scope` (not `undecided`).
+- **G20** `checked` (per-target and `checked_targets`) means **at least one completed run** — one
+  definition everywhere; failed-only / still-running targets are not checked. The engine stores run
+  status uppercase (`COMPLETED`); the server lower-cases it in `last_run.status`.
 
 ## Live phase — read model + Stop (implemented; polling, not SSE)
 
@@ -242,6 +247,15 @@ Watch and stop a run; approving/deciding and starting a run are **not** here yet
   steps_to_approve, groupable, count, members:[{intent_id, target, confidence, rationale, payload}] } ],
   "pending_total", "note" }`. Groups split at the risk cap (passive/active_safe ≤20, active_noisy ≤10;
   intrusive/destructive/unknown never grouped) and are computed on the true payload.
+  - **Replaced / expired requests (G-live):** `/approvals` is the authoritative set of what is
+    currently awaiting a decision. Each `intent_id` is immutable; if an action changes, the engine
+    supersedes the old intent (it leaves `pending`) and issues a NEW intent with a NEW id. The client
+    MUST reconcile its cards against each poll of `/approvals`: an `intent_id` it was showing that is
+    no longer present was superseded or already decided — retire that card, don't carry a stale one.
+    `decide` independently refuses any id not currently awaiting a decision (409), so a stale approval
+    can never take effect even if the client races. (There is no separate "revealed/continue" audit
+    event in this phase: approval payloads are already masked text, not withheld content — withheld
+    raw content and its audited reveal/continue belong to phase 1b.)
 - `POST /api/tasks/{id}/stop` body `{ "reason"?: string }` → `{ task_id, stop_requested: true,
   reason, status: "stopping" }`. 404 unknown task; **409** if the task is already terminal.
 

@@ -82,6 +82,17 @@ class DashboardService:
             "SELECT target_id, MAX(ended_at) AS m FROM executions WHERE ended_at IS NOT NULL GROUP BY target_id")
         return {r["target_id"]: r["m"] for r in rows if r["m"]}
 
+    def _checked_target_ids(self) -> set[str]:
+        """Targets that are 'checked' (G20): at least one COMPLETED run. A failed-only or still-running
+        target is NOT checked — it has no coverage, so it must read 'not yet checked', not '0 findings'."""
+        rows = self.app.db.query("SELECT DISTINCT target_id FROM executions WHERE status = 'COMPLETED'")
+        return {r["target_id"] for r in rows}
+
+    def _is_checked(self, target_id: str) -> bool:
+        row = self.app.db.query_one(
+            "SELECT 1 FROM executions WHERE target_id = ? AND status = 'COMPLETED' LIMIT 1", (target_id,))
+        return row is not None
+
     def _runs_for_target(self, target_id: str, limit: int | None = None) -> list[dict[str, Any]]:
         sql = ("SELECT run_id, command, profile, status, started_at, ended_at FROM executions"
                " WHERE target_id = ? ORDER BY started_at DESC, run_id DESC")
@@ -135,6 +146,7 @@ class DashboardService:
             tm = self.app.targets()
             sev_by_target = self._open_severity_counts()
             activity = self._last_activity()
+            checked_ids = self._checked_target_ids()
             out = []
             for eng in engs:
                 targets = tm.list(eng)
@@ -144,11 +156,11 @@ class DashboardService:
                 for t in targets:
                     for s, n in sev_by_target.get(t.id, {}).items():
                         agg[s] += n
-                    when = activity.get(t.id)
-                    if when:
+                    if t.id in checked_ids:
                         checked += 1
-                        if last is None or when > last:
-                            last = when
+                    when = activity.get(t.id)
+                    if when and (last is None or when > last):
+                        last = when
                 out.append({"slug": eng.slug, "name": eng.name, "targets": len(targets),
                             "checked_targets": checked,
                             "open_findings_by_severity": agg, "last_activity": last})
@@ -172,7 +184,7 @@ class DashboardService:
                                 "status": r["status"], "ended_at": r["ended_at"]}
                 # coverage is only meaningful for an in-scope target that has been run against
                 state = self._scope_state(tm, t)
-                checked = last_run is not None
+                checked = self._is_checked(t.id)  # G20: a COMPLETED run, not merely any run row
                 if state == "in_scope" and checked:
                     try:
                         cov = self._build_model(eng.slug, t.canonical).get("coverage", {})
@@ -202,8 +214,8 @@ class DashboardService:
             # Enrich with the scope tri-state the dashboard renders (critic blocker 3).
             state = self._scope_state(tm, target)
             model.setdefault("scope", {})["state"] = state
-            # Target-level "checked" (G17): same meaning as the engagement detail — at least one run.
-            model.setdefault("target", {})["checked"] = bool(self._runs_for_target(target.id, limit=1))
+            # Target-level "checked" (G17/G20): same meaning everywhere — at least one COMPLETED run.
+            model.setdefault("target", {})["checked"] = self._is_checked(target.id)
             ports = model.get("ports", {}).get("entries", [])
             for p in ports:
                 # Ports live under an in-scope target; within it they inherit its scope. "checked"
