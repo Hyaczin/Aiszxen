@@ -5,10 +5,11 @@ import { list, plural, time } from "../format";
 import { Announcer } from "../live/announce";
 import { Band, StopButton, useStop } from "../live/band";
 import type { Decided } from "../live/bay";
+import { Record } from "../live/console";
 import { Hold } from "../live/hold";
 import { readGraph } from "../live/nodes";
 import { Outline } from "../live/outline";
-import { Activity, Log, type Action } from "../live/streams";
+import { Activity, type Action } from "../live/streams";
 import { useTask } from "../live/use-task";
 import { cross } from "../motion";
 import { Link, paths } from "../router";
@@ -103,7 +104,7 @@ function Job({ slug, id }: { slug: string; id: string }) {
                   : outline()}
               </section>
               <Activity events={live.events} actions={actions} ended={control.ended} ref={activity} />
-              <Log events={live.events} dropped={live.dropped} />
+              <Record id={id} events={live.events} dropped={live.dropped} ended={control.ended} newest={Number(task.last_event_id ?? 0)} />
             </div>
             <Hold taskId={id} live={live} blocked={whyBlocked(live, control)} onDecided={onDecided} />
           </div>

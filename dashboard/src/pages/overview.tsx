@@ -4,6 +4,7 @@ import { Count, Literal, OtherSeverities, Severity, Text } from "../components/m
 import { AsOf, Loaded, PageHead } from "../components/page";
 import { Table, type Cell, type Column } from "../components/table";
 import { list, plural, time } from "../format";
+import { NewEngagement } from "../manage/engagement";
 import { Link, paths } from "../router";
 import { SEVERITIES, type EngagementRow, type Overview as Data, type SeverityCounts } from "../types";
 
@@ -69,6 +70,7 @@ export function Overview() {
   return (
     <>
       <PageHead title="Engagements"><AsOf resource={resource} /></PageHead>
+      <NewEngagement />
       <Loaded resource={resource} what="engagements" notFound="The engagement list was not found.">
         {(data) => <Engagements data={data} />}
       </Loaded>

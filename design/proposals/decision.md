@@ -84,3 +84,10 @@ Still open: expiry behaviour, the effect of a denial, take-back support, reviewe
 
 - **Approved for building:** the live and approval phase, including starting jobs, approving actions and Stop. Given in the build session, after being told that the critic pass on grouped review was still open.
 - **Not covered by this approval:** releasing it. The release gate in `roadmap.md`, phase 2, still applies.
+
+# Owner's approval, round 5 (2026-12-13)
+
+- **Approved, after being built:** the management forms (engagements, targets and scope), the read-only live console, classifying results, run history, comparing runs, and showing where report files are. Given in the build session.
+- **"New engagement" is back.** This replaces its removal in round 3.
+- **Told before approving:** the console, approvals and Stop have never run on a real job, and the critic pass, reading test and screen-reader test are still open.
+- **Not covered by this approval:** releasing it. The release gate in `roadmap.md`, phase 2, still applies.

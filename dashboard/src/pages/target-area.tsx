@@ -29,7 +29,7 @@ export default function TargetArea({ page, slug, target }: { page: "target" | "r
       <Loaded resource={resource} what="the report" notFound="This target is not in the engagement.">
         {(data) =>
           page === "target" ? <Target report={data} slug={slug} target={target} />
-            : page === "results" ? <Results report={data} slug={slug} target={target} />
+            : page === "results" ? <Results report={data} slug={slug} target={target} onChanged={resource.reload} />
             : <Evidence report={data} slug={slug} target={target} />}
       </Loaded>
     </>

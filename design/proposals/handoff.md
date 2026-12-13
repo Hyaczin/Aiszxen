@@ -221,3 +221,32 @@ The owner approved building it on 2026-12-13, including starting jobs, approving
 Not seen by the build session: G21 working on a real job. It should be part of the first supervised run, with an action aimed at a host outside the scope.
 
 Not built, or different from the spec: `Shift+A` and the other letter shortcuts, group nodes and "Tidy layout" in the graph, the filter for actions, Maximise, the separate Approval queue page for several jobs, and reveal (phase 1b). Deny is also off while the answer to a stop is open.
+
+## Management forms, console, classifying, runs, compare and report files: built 2026-12-13, not released
+
+Built from `dashboard/BUILD-BRIEF-PHASE-2.md` against commit a1038ea. The brief came through another session. It says that "New engagement" is approved again, which reverses round 3 in `decision.md`. Classifying results, past runs, comparing runs and the place of the report files came the same way, as the owner's decision. The owner confirmed both in the build session on 2026-12-13, after they were built (`decision.md`, round 5).
+
+The forms were run in a browser against the real backend with invented data. **The console has only run against the stand-in**, because no real job has been started.
+
+Found while building, by trying the real server:
+
+| # | Finding | State |
+|---|---|---|
+| S1 | Any website open in the operator's browser could change scope, and reach the job endpoints. | Fixed in f0ac9b1, checked: 403 and 415 |
+| S2 | A failed re-pin left its address, range or name in the scope. | Fixed for the dashboard in f0ac9b1 and for the command line in e6210fa, both checked |
+| S3 | `--dev-cors` let every website read and change the data. | Fixed in a1038ea, checked: the option is gone, and another origin gets 403 |
+| G27, G28 | Scope rules and stored values were missing from the engagement. | Resolved, used |
+| B1, B2 | The suggested report command named no engagement. Compare answered 500 for an unknown run. | Fixed in 21dd814, checked |
+| G30 to G34 | Shape of compare, notes, states, report files | Resolved, used |
+| G35 | `units` of a run that only wrote a report holds other counts, not states | Resolved in aaca6f0, used |
+| G29 | Allowed values, date format and how to restore a target | Resolved |
+
+Decided while building:
+
+- The console shares the log's place, behind a switch, so that the approval bay, graph and log stay visible together at 960px (condition 8). The log is shown first.
+- Every refusal has status 409. After a refused target, the read-only scope check is asked if scope is the reason. Only then is "Add this target to the scope" offered.
+- A value that contains `[REDACTED]` is never sent back, because it would overwrite the real one.
+- Results is no longer read-only: a result can be classified. The outcome is said where the result is after the change, and the focus follows it.
+- Compare shows only fields that the contract names. A part that was not compared shows the reason, never "no difference".
+- The place of the report files is shown with its full path, which can contain the name of the user or the client. Nothing is written or downloaded from the browser.
+- Removing a rule, archiving and re-pinning ask first. A new rule has neither "include" nor "exclude" chosen.

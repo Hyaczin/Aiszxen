@@ -1,10 +1,10 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import type { Plugin } from "vite";
+import type { Plugin, ProxyOptions } from "vite";
 import { defineConfig } from "vitest/config";
 import { sampleApi } from "./dev/sample-api.ts";
 
-const BACKEND = "http://127.0.0.1:8787";
+const BACKEND = process.env.AISZXEN_BACKEND ?? "http://127.0.0.1:8787";
 
 const CSP = [
   "default-src 'none'", "script-src 'self'", "style-src 'self'", "font-src 'self'",
@@ -24,10 +24,20 @@ const csp: Plugin = {
   ],
 };
 
+/**
+ * The backend refuses requests from another origin (contract, S1). Only this server's own page is passed on as the
+ * backend's own. Any other origin goes through unchanged and is refused.
+ */
+const ownOrigin: ProxyOptions["configure"] = (proxy) => {
+  proxy.on("proxyReq", (out, req) => {
+    if (req.headers.origin === `http://${req.headers.host}`) out.setHeader("origin", BACKEND);
+  });
+};
+
 export default defineConfig(({ command, mode, isPreview }) => {
   // Samples are the default in development. `--mode live` uses the real backend instead.
   const samples = command === "serve" && !isPreview && mode !== "live" && mode !== "test";
-  const proxy = samples ? undefined : { "/api": { target: BACKEND, changeOrigin: true } };
+  const proxy: Record<string, ProxyOptions> | undefined = samples ? undefined : { "/api": { target: BACKEND, changeOrigin: true, configure: ownOrigin } };
   return {
     plugins: [react(), tailwindcss(), csp, ...(samples ? [sampleApi()] : [])],
     define: { __SAMPLE_DATA__: JSON.stringify(samples) },

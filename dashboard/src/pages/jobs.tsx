@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { api, post, useResource } from "../api";
-import { Literal, Text } from "../components/marks";
+import { Literal, ScopeState, Text } from "../components/marks";
 import { AsOf, Loaded, PageHead, Section } from "../components/page";
 import { Table } from "../components/table";
 import { list } from "../format";
@@ -40,8 +40,9 @@ function Start({ slug, engagement }: { slug: string; engagement: EngagementDetai
   const sentence = useRef<HTMLParagraphElement>(null);
   const status = useRef<HTMLParagraphElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
-  if (!targets.length) return <p className="empty">No target of this engagement is in scope, so no job can be started.</p>;
+  if (!targets.length) return <p className="empty">No target of this engagement is in scope, so no job can be started. <Link href={paths.engagement(slug)}>Targets and scope of this engagement</Link></p>;
 
+  const chosen = targets.find((t) => t.canonical === target);
   const change = <T,>(set: (value: T) => void) => (value: T) => {
     set(value);
     setAsking(false);
@@ -91,6 +92,7 @@ function Start({ slug, engagement }: { slug: string; engagement: EngagementDetai
       {asking && (
         <div role="group" aria-labelledby="start-ask" className="confirm">
           <p id="start-ask" ref={sentence} tabIndex={-1}><strong>Start a job against <Literal value={target} /> in mode <Literal value={mode} />?</strong></p>
+          <div>Scope of the target when this page was loaded: <ScopeState scope={chosen?.scope} checked={chosen?.checked} /></div>
           <p>{about(mode)}</p>
           <div className="choices">
             <button type="button" onClick={() => { flushSync(() => setAsking(false)); opener.current?.focus(); }}>Go back</button>

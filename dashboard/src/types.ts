@@ -46,6 +46,13 @@ export interface TargetRow {
 export interface EngagementDetail {
   slug?: string;
   name?: string;
+  description?: string | null;
+  authorisation_ref?: string | null;
+  valid_from?: string | null;
+  valid_until?: string | null;
+  validity?: string | null;
+  max_safety?: string | null;
+  scope?: { includes?: ScopeRule[]; excludes?: ScopeRule[] };
   targets?: TargetRow[];
   coverage_summary?: { open?: number; total?: number };
   recent_runs?: Run[];
@@ -77,6 +84,7 @@ export type MatrixRow = { severity: string; total?: number } & Partial<Record<st
 export interface ScopeRule {
   action?: string;
   value?: string;
+  note?: string | null;
 }
 export interface Report {
   meta?: { generated_at?: string; framework_version?: string };
@@ -177,6 +185,47 @@ export interface Report {
     incomplete_units?: { module?: string; unit?: string | null; state?: string; reason?: string | null }[];
     module_limitations?: { module?: string; unit?: string | null; text?: string }[];
   };
+}
+
+/** Past runs of a target (contract, "history"). */
+export interface HistoryRun extends Run {
+  duration_s?: number | null;
+  /** What the run counted. The names depend on its command (contract, G35). */
+  summary?: Record<string, number> | null;
+  evidence_count?: number;
+}
+export interface RunHistory {
+  runs?: HistoryRun[];
+}
+export interface RunDetail {
+  run?: Omit<HistoryRun, "summary"> & { safety_ceiling?: string | null; pinned_address?: string | null; modules?: unknown };
+  units?: {
+    module_id?: string; unit_key?: string | null; state?: string; attempts?: number;
+    started_at?: string | null; ended_at?: string | null; duration_s?: number | null; detail?: string | null;
+  }[];
+}
+export type ComparedRun = Pick<Run, "run_id" | "command" | "profile" | "started_at">;
+export interface ComparedCategory {
+  compared?: boolean;
+  reason?: string;
+  from?: ComparedRun;
+  to?: ComparedRun;
+  notes?: string[];
+  protocols?: string[];
+  /** The lists of differences. Their names depend on the category. */
+  [list: string]: unknown;
+}
+export interface Comparison {
+  mode?: string;
+  categories?: Record<string, ComparedCategory | undefined>;
+  summary?: { counts?: Record<string, number>; lines?: string[]; compared?: string[]; no_changes?: boolean };
+}
+export interface ReportFiles {
+  directory?: string;
+  consolidated_enabled?: boolean;
+  exists?: boolean;
+  files?: { name?: string; format?: string; size?: number; modified?: string | null }[];
+  generate_hint?: string;
 }
 
 export interface EvidenceIndex {

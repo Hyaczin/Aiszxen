@@ -1,7 +1,11 @@
+import { flushSync } from "react-dom";
+import { api } from "../api";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Literal, Severity, Text } from "../components/marks";
 import { Facts, Section } from "../components/page";
-import { list, plural, sum, unchecked } from "../format";
+import { list, plural, sum, text, unchecked } from "../format";
+import { CLEAR, MarkForm, type Mark } from "../manage/mark";
+import { mayHaveChanged, Status, useSend } from "../manage/parts";
 import { fadeIn } from "../motion";
 import { Link, navigate, paths, useSearch } from "../router";
 import { CONFIDENCES, SEVERITIES, type Finding, type MatrixRow, type Report } from "../types";
@@ -113,15 +117,17 @@ function FindingDetail({ finding: f, evidenceHref }: { finding: Finding; evidenc
   return <><Facts items={items} /><p className="note">Masked by the redactor.</p></>;
 }
 
-function FindingItem({ finding: f, evidenceHref, wanted }: { finding: Finding; evidenceHref: string; wanted: boolean }) {
-  const [open, setOpen] = useState(wanted);
+function FindingItem({ finding: f, evidenceHref, wanted, outcome, mark }: { finding: Finding; evidenceHref: string; wanted: boolean; outcome: ReactNode; mark: ReactNode }) {
+  // With an outcome, this is the result that was just classified. It may have moved here from another list.
+  const [open, setOpen] = useState(wanted || !!outcome);
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const detail = useRef<HTMLDivElement>(null);
 
   // Reached through a link to this one result: open it and go there.
   useEffect(() => {
-    if (!wanted) return;
+    // After a classification the focus belongs to its outcome.
+    if (!wanted || outcome) return;
     setOpen(true);
     button.current?.scrollIntoView?.({ block: "center" });
     button.current?.focus({ preventScroll: true });
@@ -145,13 +151,20 @@ function FindingItem({ finding: f, evidenceHref, wanted }: { finding: Finding; e
         {f.status && f.status !== "open" && <span>Status <Literal value={f.status} /></span>}
         <span>{fileCount(f)}</span>
       </p>
-      <div id={id} ref={detail} hidden={!open}>{open && <FindingDetail finding={f} evidenceHref={evidenceHref} />}</div>
+      <div id={id} ref={detail} hidden={!open}>{open && <><FindingDetail finding={f} evidenceHref={evidenceHref} /><h5>Classify</h5>{mark}</>}{outcome}</div>
     </li>
   );
 }
 
-export function Results({ report, slug, target }: { report: Report; slug: string; target: string }) {
+export function Results({ report, slug, target, onChanged }: { report: Report; slug: string; target: string; onChanged: () => void }) {
   const search = useSearch();
+  const sender = useSend();
+  /** The result that was classified last. What happened is said there, wherever it is now. */
+  const [marked, setMarked] = useState<string>();
+  useEffect(() => {
+    // It moved to another list, and the place that had the focus is gone.
+    if (marked && document.activeElement === document.body) sender.status.current?.focus();
+  }, [report, marked, sender.status]);
   const filters = useMemo(() => readFilters(search), [search]);
   const wanted = new URLSearchParams(search).get("finding");
   const href = (f: Filters) => paths.results(slug, target, writeFilters(f));
@@ -184,15 +197,28 @@ export function Results({ report, slug, target }: { report: Report; slug: string
     ...(filters.classification.length ? [`classification ${filters.classification.join(" or ")}`] : []),
     ...(filters.q ? [`text “${filters.q}”`] : []),
   ].join(", ");
+  const mark: Mark = async (f, classification, note) => {
+    flushSync(() => setMarked(f.id));
+    if (!classification) return sender.say("Choose a classification first."), false;
+    const answer = await sender.send(api.mark(f.id), { classification, ...(note && { note }) }, {
+      asking: "save the classification", not: "The classification was not changed.", subject: "result",
+      done: (a) => `${classification === CLEAR ? "The analyst's classification was removed" : `Saved as ${classification}`}. It counts as ${text(a.effective_classification) || "not supplied"}.`,
+    });
+    if (mayHaveChanged(answer)) onChanged();
+    return answer?.kind === "accepted";
+  };
+  const listed = [...shown, ...notReproduced, ...falsePositives].some((f) => f.id === marked);
   const items = (fs: Finding[]) => (
     <ul className="findings">
-      {fs.map((f) => <FindingItem key={f.id} finding={f} evidenceHref={paths.evidence(slug, target)} wanted={f.id === wanted} />)}
+      {fs.map((f) => <FindingItem key={f.id} finding={f} evidenceHref={paths.evidence(slug, target)} wanted={f.id === wanted}
+        outcome={f.id === marked && <Status sender={sender} />} mark={<MarkForm finding={f} meanings={report.scales?.classifications} onMark={mark} />} />)}
     </ul>
   );
 
   return (
     <>
       {warning}
+      {marked && !listed && <div className="notice"><p>The result <Literal value={marked} /> is not in the lists below now. A filter may hide it.</p><Status sender={sender} /></div>}
       {report.scope?.state === "out_of_scope" && <p className="notice">This target is out of scope. Results already recorded for it can still be read here.</p>}
       {wanted && !known.some((f) => f.id === wanted) && <p className="notice">The result <Literal value={wanted} /> is not in this report.</p>}
       {checked === undefined && <p className="note">No coverage data. A zero here may not mean that something was checked.</p>}

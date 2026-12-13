@@ -25,19 +25,34 @@ const Box = memo(function Box({ data, selected }: NodeProps<ItemNode>) {
   );
 });
 const nodeTypes = { item: Box };
+const fitOptions = { maxZoom: 1, minZoom: 0.6 };
+const proOptions = { hideAttribution: true };
+const sameItem = (a: Item, b: Item) => a.label === b.label && a.kind === b.kind && a.state === b.state && a.severity === b.severity;
 
 function Canvas({ items, links }: { items: Item[]; links: Link[] }) {
   const flow = useReactFlow();
   const placed = useRef(new Map<string, Place>());
+  const drawn = useRef(new Map<string, ItemNode>());
+  const lines = useRef(new Map<string, Edge>());
   const [selected, setSelected] = useState<string>();
   const nodes = useMemo(() => {
     placeItems(placed.current, items, links);
+    // What did not change stays the same object, so a late arrival does not draw all the others again.
     return items.map((item): ItemNode => {
+      const before = drawn.current.get(item.id);
+      if (before && before.selected === (item.id === selected) && sameItem(before.data.item, item)) return before;
       const { column, row } = placed.current.get(item.id)!;
-      return { id: item.id, type: "item", position: { x: column * COLUMN, y: row * ROW }, data: { item }, selected: item.id === selected, draggable: false, connectable: false, focusable: false };
+      const node: ItemNode = { id: item.id, type: "item", position: { x: column * COLUMN, y: row * ROW }, data: { item }, selected: item.id === selected, draggable: false, connectable: false, focusable: false };
+      drawn.current.set(item.id, node);
+      return node;
     });
   }, [items, links, selected]);
-  const edges = useMemo(() => links.map((l, i): Edge => ({ id: `${l.from} ${l.to} ${i}`, source: l.from, target: l.to, focusable: false, selectable: false })), [links]);
+  const edges = useMemo(() => links.map((l, i): Edge => {
+    const id = `${l.from} ${l.to} ${i}`;
+    const edge = lines.current.get(id) ?? { id, source: l.from, target: l.to, focusable: false, selectable: false };
+    lines.current.set(id, edge);
+    return edge;
+  }), [links]);
 
   const item = items.find((i) => i.id === selected);
   const parents = links.filter((l) => l.to === selected);
@@ -81,15 +96,16 @@ function Canvas({ items, links }: { items: Item[]; links: Link[] }) {
         </p>
       </div>
       <div className="graph-canvas" tabIndex={0} role="application" aria-label="Graph of items and actions. Arrow keys move between items. The outline shows the same as a list." onKeyDown={onKey}>
-        <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={{ maxZoom: 1, minZoom: 0.6 }} minZoom={0.2} maxZoom={2}
+        <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} fitView fitViewOptions={fitOptions} minZoom={0.2} maxZoom={2}
           onlyRenderVisibleElements nodesDraggable={false} nodesConnectable={false} nodesFocusable={false} edgesFocusable={false} disableKeyboardA11y
           deleteKeyCode={null} selectionKeyCode={null} multiSelectionKeyCode={null} zoomOnDoubleClick={false} preventScrolling
-          onNodeClick={(_, n) => setSelected(n.id)} onPaneClick={() => setSelected(undefined)} proOptions={{ hideAttribution: true }} />
+          onNodeClick={(_, n) => setSelected(n.id)} onPaneClick={() => setSelected(undefined)} proOptions={proOptions} />
       </div>
     </div>
   );
 }
 
-export default function GraphView(props: { items: Item[]; links: Link[] }) {
+/** The page around it changes with every poll. The graph only when its items do. */
+export default memo(function GraphView(props: { items: Item[]; links: Link[] }) {
   return <ReactFlowProvider><Canvas {...props} /></ReactFlowProvider>;
-}
+});

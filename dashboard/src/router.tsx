@@ -4,7 +4,8 @@ import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from
 export type Route =
   | { page: "overview" }
   | { page: "engagement"; slug: string }
-  | { page: "target" | "results" | "evidence"; slug: string; target: string }
+  | { page: "target" | "results" | "evidence" | "runs" | "compare"; slug: string; target: string }
+  | { page: "run"; slug: string; target: string; run: string }
   | { page: "jobs"; slug: string }
   | { page: "job"; slug: string; job: string }
   | { page: "unknown" };
@@ -16,6 +17,9 @@ export const paths = {
   target: (slug: string, target: string) => `/engagements/${part(slug)}/targets/${part(target)}`,
   results: (slug: string, target: string, search = "") => `${paths.target(slug, target)}/results${search}`,
   evidence: (slug: string, target: string) => `${paths.target(slug, target)}/evidence`,
+  runs: (slug: string, target: string) => `${paths.target(slug, target)}/runs`,
+  run: (slug: string, target: string, run: string) => `${paths.runs(slug, target)}/${part(run)}`,
+  compare: (slug: string, target: string, from = "", to = "") => `${paths.target(slug, target)}/compare${from && to ? `?${new URLSearchParams({ from, to })}` : ""}`,
   jobs: (slug: string) => `${paths.engagement(slug)}/jobs`,
   job: (slug: string, id: string) => `${paths.jobs(slug)}/${part(id)}`,
 };
@@ -28,13 +32,14 @@ export function parse(pathname: string): Route {
     return { page: "unknown" };
   }
   if (p.length === 0) return { page: "overview" };
-  const [root, slug, targets, target, leaf] = p;
-  if (root !== "engagements" || !slug || p.length > 5) return { page: "unknown" };
+  const [root, slug, targets, target, leaf, run] = p;
+  if (root !== "engagements" || !slug || p.length > 6) return { page: "unknown" };
   if (p.length === 2) return { page: "engagement", slug };
   if (targets === "jobs" && p.length <= 4) return target ? { page: "job", slug, job: target } : { page: "jobs", slug };
   if (targets !== "targets" || !target) return { page: "unknown" };
   if (leaf === undefined) return { page: "target", slug, target };
-  return leaf === "results" || leaf === "evidence" ? { page: leaf, slug, target } : { page: "unknown" };
+  if (run !== undefined) return leaf === "runs" ? { page: "run", slug, target, run } : { page: "unknown" };
+  return leaf === "results" || leaf === "evidence" || leaf === "runs" || leaf === "compare" ? { page: leaf, slug, target } : { page: "unknown" };
 }
 
 const listeners = new Set<() => void>();

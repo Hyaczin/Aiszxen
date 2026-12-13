@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { preview } from "vite";
-import { answer } from "../dev/sample-api.ts";
+import { manageBackend } from "../dev/sample-manage.ts";
 import { liveBackend } from "../dev/sample-live.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -16,7 +16,7 @@ const axe = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.mi
 
 const T = "/engagements/htb-labs/targets/10.10.11.42";
 const PAGES = { overview: "/", engagement: "/engagements/htb-labs", "never-run": "/engagements/acme-webapp", target: T,
-  results: `${T}/results?finding=F-0001`, filtered: `${T}/results?severity=high&confidence=high`, evidence: `${T}/evidence`,
+  results: `${T}/results?finding=F-0001`, filtered: `${T}/results?severity=high&confidence=high`, evidence: `${T}/evidence`, runs: `${T}/runs`, run: `${T}/runs/R-20261211-2`, compare: `${T}/compare`,
   jobs: "/engagements/htb-labs/jobs", job: "/engagements/htb-labs/jobs/task-1", "job-ended": "/engagements/htb-labs/jobs/task-0",
   error: "/engagements/htb-labs/targets/10.10.11.58", unknown: "/nope" };
 // 320x256 is what a 1280x1024 window leaves at 400% zoom.
@@ -39,6 +39,7 @@ async function newPage(theme, [width, height], options = {}) {
   const page = await context.newPage();
   page.where = "";
   page.live = liveBackend();
+  page.manage = manageBackend();
   page.posts = [];
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
@@ -50,7 +51,7 @@ async function newPage(theme, [width, height], options = {}) {
     const method = route.request().method();
     if (method === "POST") page.posts.push({ path: url.pathname, body: route.request().postDataJSON() });
     const { status, body } = /^\/api\/(tasks|policy)/.test(url.pathname)
-      ? page.live.answer(method, url.pathname + url.search, method === "POST" ? route.request().postDataJSON() : {}) : answer(url.pathname);
+      ? page.live.answer(method, url.pathname + url.search, method === "POST" ? route.request().postDataJSON() : {}) : page.manage.answer(method, url.pathname, method === "POST" ? route.request().postDataJSON() : {});
     return route.fulfill({ status, json: body });
   });
   page.on("console", (m) => {
@@ -237,6 +238,91 @@ for (const theme of ["dark", "light"]) {
   console.log(`Graph of 300: long tasks ${long.length ? long.join(", ") + "ms" : "none"}`);
   if (long.some((d) => d > 50)) fail(page.where, `long tasks over 50ms: ${long.join(", ")}`);
   await page.screenshot({ path: join(shots, "live-graph-300.png") });
+  await page.context().close();
+}
+
+// Management: every form open at every size, then a whole round by keyboard, dialogs included. And the console.
+const inspect = async (page, name) => {
+  // From the top, so that nothing is measured while it is half under the sticky header.
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
+  const wide = await page.evaluate(() => [...document.querySelectorAll("main *, dialog[open] *")].filter((e) => e.getBoundingClientRect().right > document.documentElement.clientWidth + 1 && !e.closest(".pane, .sr-only, thead")).slice(0, 3).map((e) => `${e.tagName}.${e.className}`));
+  if (wide.length) fail(page.where, `${name} is cut off or scrolls sideways: ${wide.join(", ")}`);
+  await page.evaluate(axe);
+  const { violations } = await page.evaluate(() => window.axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] }));
+  for (const v of violations) fail(page.where, `${name}, axe ${v.id}: ${v.nodes.slice(0, 2).map((n) => n.html.slice(0, 120)).join(" | ")}`);
+};
+for (const theme of ["dark", "light"]) {
+  for (const [size, viewport] of Object.entries({ ...SIZES, table: [768, 900], split: [960, 484] })) {
+    const page = await newPage(theme, viewport);
+    page.where = `manage ${theme} ${size}`;
+    await page.goto(origin);
+    await ready(page);
+    await page.getByRole("button", { name: "New engagement" }).click();
+    await inspect(page, "new engagement");
+    await page.screenshot({ path: join(shots, `manage-new-${theme}-${size}.png`), fullPage: true });
+    await page.goto(`${origin}/engagements/htb-labs`);
+    await ready(page);
+    for (const name of ["Edit engagement", "Add target", "Add scope rule", "Check scope"]) await page.getByRole("button", { name, exact: true }).first().click();
+    const add = page.getByRole("form", { name: "Add target" });
+    await add.getByLabel(/^Target/).fill("203.0.113.5");
+    await add.getByRole("button", { name: "Add target" }).click();
+    await page.getByRole("button", { name: "Add this target to the scope" }).waitFor();
+    await inspect(page, "forms");
+    await page.screenshot({ path: join(shots, `manage-forms-${theme}-${size}.png`), fullPage: true });
+    await page.getByRole("button", { name: "Re-pin 10.10.11.42" }).click();
+    await inspect(page, "re-pin");
+    await page.screenshot({ path: join(shots, `manage-repin-${theme}-${size}.png`) });
+    await page.goto(origin + JOB);
+    await page.getByRole("button", { name: "Console" }).click();
+    await page.locator(".out-cmd").first().waitFor();
+    await inspect(page, "console");
+    const room = await page.evaluate(() => document.querySelector(".console .pane-body").getBoundingClientRect().height);
+    if (room < 6 * 18) fail(page.where, `fewer than six console lines: ${room}px`);
+    await page.screenshot({ path: join(shots, `console-${theme}-${size}.png`), fullPage: size === "phone" });
+    await page.context().close();
+  }
+}
+{
+  const page = await newPage("dark", SIZES.wide);
+  page.where = "manage by keyboard";
+  await page.goto(`${origin}/engagements/htb-labs`);
+  await ready(page);
+  const archive = page.getByRole("button", { name: "Archive 10.10.11.58" });
+  await archive.press("Enter");
+  await check(page, "the question is not a modal dialog with the focus", () => document.querySelector(".ask").matches(":modal") && document.activeElement.id === "ask-title");
+  await page.keyboard.press("Escape");
+  await page.locator(".ask").waitFor({ state: "detached" });
+  await check(page, "Escape did not give the focus back", () => document.activeElement.getAttribute("aria-label") === "Archive 10.10.11.58");
+  if (page.posts.length) fail(page.where, "Escape sent something");
+  await archive.press("Enter");
+  for (const k of ["Tab", "Tab", "Enter"]) await page.keyboard.press(k);
+  await page.getByText(/^Archived: 10.10.11.58/).waitFor();
+  await check(page, "the focus is not on the outcome", () => document.activeElement.classList.contains("said"));
+  if (page.posts.length !== 1) fail(page.where, `sent ${JSON.stringify(page.posts)}`);
+  await page.getByRole("button", { name: "Re-pin 10.10.11.42" }).press("Enter");
+  for (const k of ["Tab", "1", "/", "8", "Enter"]) await page.keyboard.press(k);
+  await check(page, "a wrong address closed the dialog or was not named", () => document.querySelector(".ask[open] [role=alert]").textContent.startsWith("This is not a single IP address"));
+  if (page.posts.length !== 1) fail(page.where, "a wrong address was sent");
+
+  // The console follows, holds when scrolled up, and follows again.
+  await page.goto(origin + JOB);
+  await page.getByRole("button", { name: "Console" }).press("Enter");
+  await page.locator(".out-cmd").first().waitFor();
+  await check(page, "the switch lost the focus", () => document.activeElement.textContent === "Console");
+  const t = page.live.tasks.get("task-1");
+  const atEnd = () => page.evaluate(() => { const e = document.querySelector(".console .pane-body"); return Math.abs(e.scrollHeight - e.scrollTop - e.clientHeight) < 2; });
+  page.live.say(t, "intent.attempt", "first late line");
+  await page.getByText("first late line").waitFor();
+  if (!(await atEnd())) fail(page.where, "the console does not follow");
+  await page.locator(".console .pane-body").hover();
+  await page.mouse.wheel(0, -200);
+  await page.getByText(/^Paused/).waitFor();
+  page.live.say(t, "intent.attempt", "second late line");
+  await page.getByText("1 new line").waitFor();
+  await page.getByRole("button", { name: "Go to latest" }).click();
+  await page.getByText("second late line").waitFor();
+  if (!(await atEnd())) fail(page.where, "Go to latest did not go there");
   await page.context().close();
 }
 
