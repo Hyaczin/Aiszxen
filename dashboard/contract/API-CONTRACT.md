@@ -282,6 +282,15 @@ text/payloads are redacted. A full worked example of every live shape is in **`.
 - `GET /api/tasks/{id}/events?after=<id>&limit=<=500` → `{ "events": [ { id, ts, level, event, message,
   intent_id, context } ], "cursor": <id> }`. `id` is a monotonic integer; poll with `after = cursor`.
   `intent_id` may be null; `context` is a small object (e.g. `{actor, note}` on `approval.*`).
+- `GET /api/tasks/{id}/console?after=<id>&limit=<=500` → `{ "lines": [ { id, ts, stream, text } ],
+  "cursor": <id> }` — the run as **terminal lines**, for the in-browser output console. The same
+  verbose narration the CLI prints (`progress` events, verbatim) plus, for each attempt, a `$ <cmd>`
+  line (the already-redacted argv, exactly as the engine stored it) and a `-> <status> exit <n> <t>s`
+  result line; approvals and task lifecycle appear as single lines. Everything is redacted; raw tool
+  stdout/stderr is **not** streamed (it is file evidence, revealed via the evidence flow, not here).
+  `stream` ∈ `system | log | cmd | result`. Cursor-polled like `/events`: a `line.id` is its source
+  event id (an attempt yields two lines sharing that id), `cursor` is the last event id, so
+  `after = cursor` never re-sends a line. It is **read-only** — a view of the run, never an input to it.
 - `GET /api/tasks/{id}/graph` → `{ "nodes": [ { id, kind, ref_id, label, state, payload } ], "edges":
   [ { src, dst, relation, meta } ] }`. An intent node's `ref_id` is the `intent_id`; node `id` is like
   `intent:<id>`, `asset:<kind>:<key>`, `goal:<task_id>`. Edges reference node `id`s.

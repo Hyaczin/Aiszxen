@@ -13,6 +13,7 @@ Routes (see ``dashboard/contract/API-CONTRACT.md``):
     GET  /api/tasks[?engagement=&target=]         live: offensive tasks
     GET  /api/tasks/{id}                          live: task state
     GET  /api/tasks/{id}/events[?after=&limit=]   live: event log (cursor-polled)
+    GET  /api/tasks/{id}/console[?after=&limit=]  live: terminal-style output lines (cursor-polled)
     GET  /api/tasks/{id}/graph                     live: exploration graph
     GET  /api/tasks/{id}/approvals                 live: pending approvals (grouped)
     GET  /api/tasks/{id}/decisions                 live: recorded decisions (crash recovery)
@@ -64,6 +65,8 @@ def _live_routes(live: LiveService) -> list[tuple[re.Pattern, Callable[..., dict
     return [
         (re.compile(rf"^/api/tasks/{_TASK}/events$"),
          lambda m, q: live.events(_dec(m["task"]), int(_q1(q, "after") or 0), int(_q1(q, "limit") or 200))),
+        (re.compile(rf"^/api/tasks/{_TASK}/console$"),
+         lambda m, q: live.console(_dec(m["task"]), int(_q1(q, "after") or 0), int(_q1(q, "limit") or 200))),
         (re.compile(rf"^/api/tasks/{_TASK}/graph$"),
          lambda m, q: live.graph(_dec(m["task"]))),
         (re.compile(rf"^/api/tasks/{_TASK}/approvals$"),

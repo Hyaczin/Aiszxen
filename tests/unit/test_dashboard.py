@@ -610,3 +610,60 @@ def test_http_add_target_unknown_engagement_is_404(app):
         assert status == 404
     finally:
         httpd.server_close()
+
+
+# -- live output console (phase 2: terminal-in-the-browser) -----------------
+
+def test_live_console_renders_narration_command_and_result(app):
+    live = LiveService(app)
+    store, task = _make_task(app)  # emits task.created
+    store.event(task.id, "progress", "phase: recon")
+    store.event(task.id, "intent.attempt", "service scan complete",
+                intent_id=None, level="info",
+                context={"status": "ok", "exit_code": 0, "duration_s": 1.5,
+                         "command": ["nmap", "-Pn", "-sV", TARGET]})
+    out = live.console(task.id, after=0)
+    streams = [ln["stream"] for ln in out["lines"]]
+    texts = [ln["text"] for ln in out["lines"]]
+    assert "system" in streams          # task.created -> '· ...'
+    assert "phase: recon" in texts      # progress -> verbatim log line
+    assert any(t.startswith("$ nmap -Pn -sV ") for t in texts)   # command line
+    assert any(t.startswith("->") and "ok" in t and "exit 0" in t and "1.5s" in t for t in texts)
+    assert out["cursor"] >= 1
+
+
+def test_live_console_drops_noise_events(app):
+    live = LiveService(app)
+    store, task = _make_task(app)
+    store.event(task.id, "intent.preconditions", None, context={"foo": "bar"})
+    store.event(task.id, "intent.completed", TARGET, level="info")
+    # only the task.created system line survives; preconditions and intent-state are console noise
+    lines = live.console(task.id, after=0)["lines"]
+    assert [ln["stream"] for ln in lines] == ["system"]
+
+
+def test_live_console_cursor_is_incremental(app):
+    live = LiveService(app)
+    store, task = _make_task(app)
+    first = live.console(task.id, after=0)
+    assert first["lines"]  # has the created line
+    # nothing new after the cursor
+    assert live.console(task.id, after=first["cursor"])["lines"] == []
+    # a new event shows up on the next poll, and only that one
+    store.event(task.id, "progress", "note: found something")
+    nxt = live.console(task.id, after=first["cursor"])
+    assert [ln["text"] for ln in nxt["lines"]] == ["note: found something"]
+
+
+def test_http_console_endpoint(app):
+    store, task = _make_task(app)
+    store.event(task.id, "progress", "booting tools")
+    httpd = serve(app, host="127.0.0.1", port=0)
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        status, body = _serve_one(httpd, f"{base}/api/tasks/{task.id}/console")
+        assert status == 200
+        assert any(ln["text"] == "booting tools" for ln in body["lines"])
+        assert "cursor" in body
+    finally:
+        httpd.server_close()
