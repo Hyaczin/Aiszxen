@@ -13,6 +13,7 @@ Routes (see ``dashboard/contract/API-CONTRACT.md``):
     GET /api/engagements/{slug}/targets/{target}/history            past runs (list)
     GET /api/engagements/{slug}/targets/{target}/history/{run_id}   one run in detail (redacted)
     GET /api/engagements/{slug}/targets/{target}/compare[?from=&to=] run-to-run diff (redacted)
+    GET /api/engagements/{slug}/targets/{target}/report/location      where report files live (no export)
     GET  /api/tasks[?engagement=&target=]         live: offensive tasks
     GET  /api/tasks/{id}                          live: task state
     GET  /api/tasks/{id}/events[?after=&limit=]   live: event log (cursor-polled)
@@ -102,6 +103,8 @@ def _routes(svc: DashboardService) -> list[tuple[re.Pattern, Callable[..., dict[
         (re.compile(rf"^/api/engagements/{_ENG}/targets/{_TGT}/compare$"),
          lambda m, q: svc.target_compare(_dec(m["slug"]), _dec(m["target"]),
                                          _q1(q, "from"), _q1(q, "to"))),
+        (re.compile(rf"^/api/engagements/{_ENG}/targets/{_TGT}/report/location$"),
+         lambda m, q: svc.report_location(_dec(m["slug"]), _dec(m["target"]))),
         (re.compile(rf"^/api/engagements/{_ENG}$"),
          lambda m, q: svc.engagement_detail(_dec(m["slug"]))),
         (re.compile(r"^/api/engagements$"),

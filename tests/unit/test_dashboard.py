@@ -863,3 +863,33 @@ def test_http_mark_finding_endpoint(app):
         assert status == 200
     finally:
         httpd.server_close()
+
+
+# -- report location (read-only: where the CLI writes report files) ---------
+
+def test_report_location_reports_dir_and_files(svc, app):
+    loc = svc.report_location("default", TARGET)
+    assert loc["target"] == TARGET
+    assert loc["directory"].endswith("consolidated")
+    assert "generate_hint" in loc and "report" in loc["generate_hint"]
+    # no report files generated yet (the dir may pre-exist as an empty workspace folder)
+    assert loc["files"] == []
+    # drop a report file where the CLI would write it; the endpoint lists it (no contents)
+    from pathlib import Path
+    d = Path(loc["directory"])
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "report.md").write_text("# report", encoding="utf-8")
+    again = svc.report_location("default", TARGET)
+    assert again["exists"] is True
+    names = {f["name"]: f["format"] for f in again["files"]}
+    assert names == {"report.md": "markdown"}
+
+
+def test_http_report_location_endpoint(app):
+    httpd = serve(app, host="127.0.0.1", port=0)
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        status, body = _serve_one(httpd, f"{base}/api/engagements/default/targets/{TARGET}/report/location")
+        assert status == 200 and body["directory"].endswith("consolidated")
+    finally:
+        httpd.server_close()

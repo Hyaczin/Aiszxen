@@ -215,6 +215,16 @@ Mirrors `report compare`, but **read-only**: it does not write a compare artifac
 findings) is redacted. Shape follows the engine's comparator plus `{ engagement, target }`; each
 category carries `compared` (bool) and, when false, a `reason`.
 
+### `GET /api/engagements/{slug}/targets/{target}/report/location` — where report files live
+`{ engagement, target, directory, consolidated_enabled, exists, files: [ { name, format, size,
+modified } ], generate_hint }`. The dashboard does **not** generate reports (export is CLI-only); this
+read-only endpoint tells the operator **where** the CLI writes a target's reports — the stable
+`consolidated/` latest-view directory — and lists any report files already there (no contents).
+`generate_hint` is the CLI command to produce them. Report files are the sanitised deliverable
+(`report.md`/`.html`/`.json`), so their names and this workspace path are safe to show — it is the
+operator's own machine, and the CLI prints the same path. Show it in the UI (e.g. the console/output
+area) so the browser surfaces the location the way the terminal does.
+
 ---
 
 ## Contract gap resolutions (G1–G14)

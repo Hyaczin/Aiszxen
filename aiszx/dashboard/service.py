@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import json
 import threading
+from datetime import datetime, timezone
 from typing import Any
 
 from aiszx.app import AppContext
 from aiszx.assessment.coverage import duration_seconds
 from aiszx.core.errors import AiszxError
+from aiszx.core.timeutil import iso
 from aiszx.orchestrator.state import ExecutionStore
 from aiszx.reporting.builder import ReportBuilder
 from aiszx.reporting.redact import Redactor
@@ -366,3 +368,35 @@ class DashboardService:
                 raise NotFound(str(exc)) from exc
             result = {"engagement": eng.slug, "target": target.canonical, **result}
             return self._redactor.value(result)
+
+    def report_location(self, slug: str, target_raw: str) -> dict[str, Any]:
+        """Where a target's report files live on disk — the stable 'consolidated' latest-view dir the
+        CLI writes and prints. Read-only: it lists what is there, it does NOT generate anything
+        (report export stays CLI-only). Report files are the sanitised deliverable (report.md/html/json),
+        so their names and this workspace path are safe to show — this is the operator's own machine."""
+        with self._lock:
+            eng = self._engagement(slug)
+            target = self._target(eng, target_raw)
+            settings = load_report_settings(
+                user_config_dir=self.app.config.user_config_dir,
+                engagement_dir=self.app.layout.engagement_dir(eng.slug))
+            directory = self.app.layout.target_dir(eng.slug, target.slug) / "consolidated"
+            ext_to_fmt = {"md": "markdown", "html": "html", "json": "json"}
+            files = []
+            if directory.is_dir():
+                for p in sorted(directory.iterdir()):
+                    fmt = ext_to_fmt.get(p.suffix.lstrip("."))
+                    if p.is_file() and fmt:
+                        st = p.stat()
+                        files.append({
+                            "name": p.name, "format": fmt, "size": st.st_size,
+                            "modified": iso(datetime.fromtimestamp(st.st_mtime, tz=timezone.utc))})
+            return {
+                "engagement": eng.slug, "target": target.canonical,
+                "directory": str(directory),
+                "consolidated_enabled": settings.write_consolidated,
+                "exists": directory.is_dir(),
+                "files": files,
+                # The dashboard does not generate reports; this is how to produce them from the terminal.
+                "generate_hint": f"python pentest.py report {target.canonical}",
+            }
