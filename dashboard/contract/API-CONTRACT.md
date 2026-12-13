@@ -347,6 +347,41 @@ Human-tier intents park at `waiting_approval`; the operator decides, then the ru
   task summary carries `stop_requested` + `stop_reason`. Read the stop time from that event.
 - **Running actions:** `GET /api/tasks/{id}` carries `running_intents` (count currently executing).
 
+## Management phase (implemented — CLI/GUI parity)
+
+The GUI can do what the terminal does; neither replaces the other. Every write below delegates to the
+**same engine store** the matching CLI command uses, so behaviour, validation and safety are identical
+on both surfaces. On success the response carries a confirming flag (`created`/`updated`/`added`/
+`archived`/`removed`/`repinned`). Errors: `404 {error:"not_found"}` for an unknown engagement;
+`409 {error:"conflict", detail:"<engine message>"}` for any engine refusal (duplicate slug, out-of-scope
+target, archived engagement, bad value). All writes serialise on the server's shared DB lock.
+
+- `POST /api/engagements` body `{ slug, name?, description?, authorisation_ref?, valid_from?, valid_until? }`
+  → `{ slug, name, authorisation_ref, validity, created: true }`. Mirrors `engagement add`. 409 on
+  duplicate slug or bad date range; 409 if `slug` is blank.
+- `POST /api/engagements/{slug}` body `{ name?, description?, authorisation_ref?, valid_from?,
+  valid_until?, max_safety?, clear?: ["valid_from"|"valid_until"|"max_safety"] }` → `{ slug, name,
+  authorisation_ref, validity, max_safety, updated: true }`. Mirrors `engagement update`. The
+  **authorisation reference is set here, exactly as in the terminal** — a normal field, no extra gate;
+  the engine's own authorisation/validity checks still govern whether intrusive runs may start.
+  An omitted field is left unchanged; use `clear` to blank a date or the safety ceiling.
+- `POST /api/engagements/{slug}/targets` body `{ target, add_to_scope?, resolve?, notes? }` →
+  `{ engagement, canonical, kind, in_scope, added: true }`. Mirrors `target add`. **An out-of-scope
+  target is refused with 409** unless `add_to_scope: true` (mirrors `target add --scope`, which
+  includes exactly that target). `resolve` (default = engine config) controls hostname resolution.
+- `POST /api/engagements/{slug}/targets/archive` body `{ target }` → `{ engagement, canonical,
+  archived: true, changed }`. Mirrors `target remove` (archive, reversible). Purge (irreversible) is
+  **not** exposed to the GUI in this phase; it stays CLI-only.
+- `POST /api/engagements/{slug}/targets/repin` body `{ target, ip }` → `{ engagement, canonical,
+  address, repinned: true }`. Mirrors `target repin`; the address is first added as an include rule.
+- `POST /api/engagements/{slug}/scope` body `{ value, exclude?, note? }` → `{ engagement, value,
+  action, added: true }`. Mirrors `scope add` (`exclude: true` → an exclude rule).
+- `POST /api/engagements/{slug}/scope/remove` body `{ value, exclude? }` → `{ engagement, value,
+  action, removed: true }`. Mirrors `scope remove`.
+- `POST /api/engagements/{slug}/scope/check` body `{ value, resolve? }` → `{ engagement, value,
+  in_scope, reasons, warnings }`. **Read-only** (makes no change); mirrors `scope check`. Use it to
+  preview a decision before adding a target or rule.
+
 ## Explicitly NOT in this phase (will 404 / not exist yet)
 
 - Risk plates UI, and the Settings page (the per-job `mode` already carries the auto-run choice).
