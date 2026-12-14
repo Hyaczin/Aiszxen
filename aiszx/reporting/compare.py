@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from aiszx.db.connection import Database
@@ -57,9 +58,10 @@ class RunRef:
 
 
 class Comparator:
-    def __init__(self, db: Database, target_id: str) -> None:
+    def __init__(self, db: Database, target_id: str, data_dir: Path | None = None) -> None:
         self.db = db
         self.target_id = target_id
+        self.data_dir = data_dir
 
     # -- run selection -------------------------------------------------------
     def _runs_with(self, table: str, modules: tuple[str, ...] = ()) -> list[RunRef]:
@@ -123,25 +125,56 @@ class Comparator:
                 out[key] = r["state"]
         return out
 
+    def _port_scope(self, eid: str) -> str | None:
+        """The described TCP scan range of a run's completed ``recon.tcp_ports`` unit (None if unknown)."""
+        if self.data_dir is None:
+            return None
+        row = self.db.query_one(
+            "SELECT u.output_dir, e.workspace_path FROM module_executions u JOIN executions e ON e.id = u.execution_id"
+            " WHERE u.execution_id = ? AND u.module_id = 'recon.tcp_ports' AND u.state = 'COMPLETED'"
+            " ORDER BY u.attempt DESC LIMIT 1", (eid,))
+        if not row or not row["output_dir"] or not row["workspace_path"]:
+            return None
+        result_file = self.data_dir / row["workspace_path"] / row["output_dir"] / "parsed" / "result.json"
+        try:
+            data = json.loads(result_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if isinstance(data, dict) and isinstance(data.get("artifacts"), dict):
+            scope = data["artifacts"].get("scope")
+            if isinstance(scope, str):
+                return scope
+        return None
+
     def compare_ports(self, a: RunRef, b: RunRef) -> dict[str, Any]:
         pa, pb = self._ports(a.id), self._ports(b.id)
         ma, mb = self._completed_modules(a.id), self._completed_modules(b.id)
         compared = [p for p, mod in PORT_MODULES.items() if mod in ma and mod in mb]
         skipped = [p for p, mod in PORT_MODULES.items() if (mod in ma) != (mod in mb)]
-        opened, closed, changed = [], [], []
+        scope_a, scope_b = self._port_scope(a.id), self._port_scope(b.id)
+        scope_differs = scope_a is not None and scope_b is not None and scope_a != scope_b
+        opened, closed, not_observed, changed = [], [], [], []
         for proto in compared:
             oa = {k: v for k, v in pa.items() if k[0] == proto and v in OPEN_STATES}
             ob = {k: v for k, v in pb.items() if k[0] == proto and v in OPEN_STATES}
             opened += [{"protocol": k[0], "port": k[1], "state": ob[k]} for k in sorted(ob.keys() - oa.keys())]
-            closed += [{"protocol": k[0], "port": k[1], "state": oa[k]} for k in sorted(oa.keys() - ob.keys())]
+            gone = [{"protocol": k[0], "port": k[1], "state": oa[k]} for k in sorted(oa.keys() - ob.keys())]
+            if proto == "tcp" and scope_differs:
+                not_observed += gone
+            else:
+                closed += gone
             changed += [{"protocol": k[0], "port": k[1], "before": oa[k], "after": ob[k]}
                         for k in sorted(oa.keys() & ob.keys()) if oa[k] != ob[k]]
         notes = [f"{p.upper()} was scanned in only one of the two runs; not compared" for p in skipped]
-        if a.profile != b.profile:
+        if scope_differs:
+            notes.append(f"the runs scanned different TCP ranges ({scope_a} → {scope_b}); ports open in the earlier "
+                         "run and absent from the later run are reported as `no longer observed`, not `closed`")
+        elif a.profile != b.profile:
             notes.append(f"the runs used different profiles ({a.profile} → {b.profile}); differences in port coverage "
                          "can look like ports opening or closing")
         notes += self._coverage_notes(a, b, CATEGORY_MODULES["ports"])
-        return {"opened": opened, "closed": closed, "state_changed": changed, "protocols": compared, "notes": notes}
+        return {"opened": opened, "closed": closed, "not_observed": not_observed, "state_changed": changed,
+                "protocols": compared, "notes": notes}
 
     def _services(self, eid: str) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}
@@ -263,6 +296,7 @@ def _tech(rows) -> dict[tuple[str, str], str | None]:
 
 SUMMARY_KEYS = [
     ("ports", "opened", "newly open port(s)"), ("ports", "closed", "port(s) no longer open"),
+    ("ports", "not_observed", "port(s) no longer observed (different scan range)"),
     ("ports", "state_changed", "port(s) with a changed state"),
     ("services", "new", "new service(s)"), ("services", "removed", "removed service(s)"),
     ("services", "changed", "changed service(s)"), ("web", "endpoints_new", "new web endpoint(s)"),

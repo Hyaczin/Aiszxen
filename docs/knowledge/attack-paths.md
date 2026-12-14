@@ -23,25 +23,24 @@ Declarative technique entries (`intent`, `payloads`, `markers`, `error_markers`)
 | Technique (YAML entry) | Intent | Adapter | Taught by (box) |
 |---|---|---|---|
 | `nosqli_auth_bypass`, `nosqli_data_dump` | `nosqli_test` | `nosqli_test` | — |
-| `lfi_file_read` | `lfi_test` | `lfi_test` | — |
-| `xxe_inband`, `xxe_oob` | `xxe_test` | `xxe_test` | Pollution, Snoopy |
-| `php_filter_chain` | `lfi_test` | knowledge only | Era |
-| `path_traversal_file_read` | `lfi_test` | knowledge only | Instant, Trick |
-| `log_poisoning_lfi` | `lfi_test` | knowledge only | Reset |
+| `lfi_file_read`, `php_filter_chain`, `path_traversal_file_read` | `lfi_test` | `lfi_test` | Era, Instant, Trick |
+| `log_poisoning_lfi` | `lfi_test` | `lfi_test` | Reset |
 | `mail_poisoning_lfi` | `lfi_test` | knowledge only | Trick, Reset |
-| `phar_deserialization` | `deserialization_test` | knowledge only | Broscience |
-| `type_juggling_bypass` | `sqli_test` | knowledge only | Altered |
-| `jwt_none_alg` | `jwt_test` | knowledge only | Instant |
-| `prototype_pollution_node` | `deserialization_test` | knowledge only | Pollution |
-| `blind_xss_oob` | `xss_test` | knowledge only | Imagery |
-| `reset_host_poisoning` | `ssrf_test` | knowledge only | — |
+| `xxe_inband`, `xxe_oob` | `xxe_test` | `xxe_test` | Pollution, Snoopy |
+| `phar_deserialization`, `prototype_pollution_node` | `deserialization_test` | `deserialization_test` | Broscience, Pollution |
+| `type_juggling_bypass` | `sqli_test` | `sqli_test` | Altered |
+| `jwt_none_alg` | `jwt_test` | `jwt_test` | Instant |
+| `blind_xss_oob` | `xss_test` | `xss_test` | Imagery |
+| `reset_host_poisoning` | `ssrf_test` | `ssrf_test` | — |
 | `rate_limit_header_bypass` | `bruteforce` | knowledge only | Altered |
-| `git_dir_exposure` | `content_discovery` | knowledge only | Editorial |
+| `git_dir_exposure` | `content_discovery` | `content_discovery` | Editorial |
 
 Notes:
 
 - "knowledge only" means the entry ships declarative payload/marker knowledge, but no adapter
-  consumes it yet — the intent type is planned, not wired. Only `xxe_test` has an adapter today.
+  consumes it yet. Today only `mail_poisoning_lfi` (needs a mail-sending application flow) and
+  `rate_limit_header_bypass` (an evasion technique that contradicts the brute-force safety
+  posture) remain knowledge-only.
 - `log_poisoning_lfi` / `mail_poisoning_lfi` ship a benign PHP marker (`AISZX_*_MARKER`) rather
   than an RCE one-liner. The marker confirms the inject-and-include chain without shipping a
   webshell (which host antivirus quarantines, and which the non-destructive design prefers to
@@ -49,13 +48,16 @@ Notes:
 - `{CALLBACK}` in a payload is a placeholder the consuming adapter replaces with an out-of-band
   callback URL (see `aiszx/offensive/oob.py`).
 
-## 3. AD credential-graph curriculum → deferred
+## 3. AD credential-graph curriculum → foundation shipped, adapters deferred
 
 The CPTS AD boxes teach ACL/DACL abuse, certificate templates (ADCS ESC1/8/15/16), Kerberos
-delegation/RBCD/S4U, gMSA/LAPS, cross-domain trusts and relay. Aiszxen defers the authenticated
-AD milestone pending a written safety design (see `docs/ARCHITECTURE.md` §20.2). When it lands it
-will need the intents and modules from the handoff brief, plus these assessment rules already
-added (forward-looking: each fires once its producer lands):
+delegation/RBCD/S4U, gMSA/LAPS, cross-domain trusts and relay. A written safety design exists
+(`docs/knowledge/ad-safety-design.md`), and the foundation is shipped: the domain-level data model
+(migration 0014), the identity inventory (username-format generation + CSV import), the `ad` CLI and
+`bloodhound-python`/`bloodyAD`/`certipy` tool registration. The live enumeration adapters that populate
+the domain model from a real directory, and the abusive techniques (ACL/DACL abuse, ADCS, delegation
+abuse, gMSA/LAPS password retrieval, cross-domain relay) remain deferred per that design. These
+assessment rules are in place (forward-looking: each fires once its producer lands):
 
 | Rule | Observation key (future module/intent) | Boxes |
 |---|---|---|
@@ -67,12 +69,16 @@ added (forward-looking: each fires once its producer lands):
 
 ## 4. Coverage status
 
-- **Covered now:** SQLi, LFI, SSRF, SSTI, command injection, upload abuse, vhost/DNS chaining,
-  r-services, Kerberoast / pass-the-hash / DCSync (off by default), privilege-escalation
-  enumeration, anonymous service discovery, exploit lookup (3 mapped CVEs).
+- **Covered now:** SQLi (incl. type juggling), LFI (incl. PHP filter chains, path traversal and
+  log poisoning), SSRF (incl. host-header poisoning), SSTI, command injection, XSS (incl. blind
+  XSS callback), XXE, JWT `alg:none`, prototype pollution, phar deserialisation, `.git`
+  exposure, upload abuse, vhost/DNS chaining, r-services, Kerberoast / pass-the-hash / DCSync
+  (off by default), AD credential-graph posture (`ad_recon`: delegation + gMSA),
+  privilege-escalation enumeration (reported as findings), anonymous service discovery, exploit
+  lookup (3 mapped CVEs).
 - **Partial:** hash cracking (in-process md5/sha1 only), SQLi depth (no file-read/os-shell path),
-  AD attacks (no ACL/delegation/cert/relay), web-form feeding (SQLi/CMDi/XSS only), privesc
-  (enumeration only), credential-material triage.
-- **Missing but now shipped as knowledge:** XXE (adapter done), PHP deserialisation/phar, PHP
-  stream wrappers, log/mail poisoning, prototype pollution, blind XSS, type juggling, JWT
-  `alg:none`, path traversal (distinct from LFI), `.git` recovery.
+  AD attacks (ACL/DACL, ADCS, delegation abuse, relay and gMSA/LAPS password retrieval deferred),
+  privesc (enumeration only; exploitation needs `local_exploit`), credential-material triage,
+  phar deserialisation (requires a reachable gadget chain; rarely detected generically).
+- **Knowledge-only:** `mail_poisoning_lfi` (needs a mail-sending application flow) and
+  `rate_limit_header_bypass` (an evasion technique intentionally not automated).

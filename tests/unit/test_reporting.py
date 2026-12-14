@@ -306,6 +306,20 @@ def test_compare_uses_completed_scan_with_no_results(app):
     assert Comparator(app.db, tid).compare()["categories"]["services"]["compared"] is False
 
 
+def test_compare_narrower_scan_reports_not_observed(app):
+    # a follow-up scan with a narrower TCP range must not call an unobserved port "closed"
+    tid = app.targets().get(app.engagements().get("default"), TARGET).id
+    scan(app, "recon.tcp_ports", "recon.service_id")                       # standard: all 65535 ports
+    second = scan(app, "recon.tcp_ports", "recon.service_id", profile="conservative")  # top:1000
+    eid = app.db.query_one("SELECT id FROM executions WHERE run_id = ?", (second.run_id,))["id"]
+    app.db.execute("DELETE FROM discovered_ports WHERE execution_id = ?", (eid,))
+    ports = Comparator(app.db, tid, app.config.data_dir).compare()["categories"]["ports"]
+    assert ports["compared"]
+    assert {p["port"] for p in ports["not_observed"]} >= {445}
+    assert not ports["closed"]
+    assert any("different TCP ranges" in n for n in ports["notes"])
+
+
 def test_report_scope_uses_rules_recorded_at_execution(app):
     scan(app, "recon.tcp_ports")
     before = Reporter(app).run("default", TARGET, ("json",)).model["scope"]

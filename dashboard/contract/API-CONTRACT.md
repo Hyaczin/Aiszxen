@@ -46,9 +46,11 @@ UI wording rule: say **"Masked by the redactor."** Never claim content is secret
 - `target.status` (engine): `"active" | "archived"` — that's all. A not-yet-run target is still
   `active`; "not yet checked" comes from `checked: false`, and "undecided" from `scope`, not status.
 - `coverage` item `verdict`/`effective`:
-  `"reported" | "needs_follow_up" | "no_issue_found" | "skipped" | "failed" | "incomplete" | "not_applicable" | "not_run" | "ruled_out"`.
+  `"reported" | "needs_follow_up" | "no_issue_found" | "inconclusive" | "skipped" | "failed" | "incomplete" | "not_applicable" | "not_run" | "ruled_out"`.
   `effective` is the analyst `verdict` if set, else the run outcome. **`coverage.open` counts items whose
-  effective is `failed`, `incomplete` or `needs_follow_up`, or that are stale** — not `not_run`.
+  effective is `failed`, `incomplete`, `inconclusive` or `needs_follow_up`, or that are stale** — not `not_run`.
+  `inconclusive` means the check completed but could not be fully performed (the module set its
+  `inconclusive` flag, e.g. an HTTP probe that parsed no response); it is distinct from `no_issue_found`.
 - `evidence.kind`: `"raw" | "parsed" | "screenshot" | "log" | "supporting" | "report"`.
 
 **G14 — unknown values pass through.** If the engine ever emits a value outside these lists, the server
@@ -232,6 +234,9 @@ in **`./sample/compare.sample.json`** (generated from seeded data, not hand-writ
     "ports": { "compared": true, "from": {run}, "to": {run},
                "opened":  [ { "protocol", "port", "state" } ],   // open in `to`, not in `from`
                "closed":  [ { "protocol", "port", "state" } ],   // open in `from`, not in `to`
+           "not_observed": [ { "protocol", "port", "state" } ],  // open in `from`, absent from `to`, and the
+                                                                // two runs scanned different TCP ranges (so "closed"
+                                                                // would overstate); present only in that case
                "state_changed": [ { "protocol", "port", "before", "after" } ],  // before/after are state strings
                "protocols": ["tcp" | "udp"], "notes": [string] },
     "services": { "compared": true, "from": {run}, "to": {run},

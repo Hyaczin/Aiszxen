@@ -94,6 +94,8 @@ FRAMEWORK_SCHEMA: dict[str, Any] = {
         "allow_kerberoasting": bool,
         "allow_pass_the_hash": bool,
         "allow_dcsync": bool,
+        "allow_laps_gmsa_read": bool,
+        "allow_adcs_enrolment": bool,
         "allow_persistence": bool,
         "allow_destructive": bool,
         "allow_bruteforce": bool,
@@ -288,6 +290,8 @@ class OffensiveConfig:
     allow_kerberoasting: bool
     allow_pass_the_hash: bool
     allow_dcsync: bool
+    allow_laps_gmsa_read: bool
+    allow_adcs_enrolment: bool
     allow_persistence: bool
     allow_destructive: bool
     allow_bruteforce: bool
@@ -440,6 +444,8 @@ def _build(merged: dict[str, Any], *, data_dir: Path, user_config_dir: Path, sou
             allow_kerberoasting=off["allow_kerberoasting"],
             allow_pass_the_hash=off["allow_pass_the_hash"],
             allow_dcsync=off["allow_dcsync"],
+            allow_laps_gmsa_read=off["allow_laps_gmsa_read"],
+            allow_adcs_enrolment=off["allow_adcs_enrolment"],
             allow_persistence=off["allow_persistence"],
             allow_destructive=off["allow_destructive"],
             allow_bruteforce=off["allow_bruteforce"],

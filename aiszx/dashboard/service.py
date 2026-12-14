@@ -384,7 +384,7 @@ class DashboardService:
             eng = self._engagement(slug)
             target = self._target(eng, target_raw)
             try:
-                result = Comparator(self.app.db, target.id).compare(from_run, to_run)
+                result = Comparator(self.app.db, target.id, self.app.config.data_dir).compare(from_run, to_run)
             except LookupError as exc:
                 # an unknown run id was named
                 raise NotFound(str(exc)) from exc

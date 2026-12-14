@@ -170,6 +170,7 @@ class ModuleResult:
     artifacts: dict[str, Any] = field(default_factory=dict)         # structured, module-specific output
     observations: list[dict[str, Any]] = field(default_factory=list)  # typed facts for assessment (M7)
     limitations: list[str] = field(default_factory=list)
+    inconclusive: bool = False                        # the check could not be fully performed
     evidence_descriptions: dict[str, str] = field(default_factory=dict)  # file name → description
     sensitive_files: list[str] = field(default_factory=list)            # file names to mark sensitive
     hosts: list[HostRecord] = field(default_factory=list)                # persisted to discovered_hosts
@@ -182,7 +183,7 @@ class ModuleResult:
     def to_json(self, module_id: str, unit_key: str) -> str:
         return json.dumps({
             "module": module_id, "unit": unit_key, "summary": self.summary, "artifacts": self.artifacts,
-            "observations": self.observations, "limitations": self.limitations,
+            "observations": self.observations, "limitations": self.limitations, "inconclusive": self.inconclusive,
             "hosts": [h.to_dict() for h in self.hosts], "ports": [p.to_dict() for p in self.ports],
             "services": [s.to_dict() for s in self.services],
             "endpoints": [e.to_dict() for e in self.endpoints], "resources": [r.to_dict() for r in self.resources],
