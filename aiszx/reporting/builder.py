@@ -540,7 +540,7 @@ class ReportBuilder:
         elif m["findings"]["last_assessment"]:
             lines.append("The last assessment produced no open findings.")
         try:
-            changes = Comparator(self.db, self.target.id).compare()
+            changes = Comparator(self.db, self.target.id, self.data_dir).compare()
         except Exception as exc:  # comparison is informative only
             changes = {"summary": {"lines": [], "compared": [], "no_changes": False}, "error": str(exc)}
         stale = self._staleness(m["findings"])

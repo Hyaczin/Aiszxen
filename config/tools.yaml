@@ -294,6 +294,24 @@ tools:
     pipx: impacket
     notes: Same impacket package; APT installs impacket-secretsdump, pipx installs secretsdump.py.
 
+  bloodhound-python:
+    description: Headless BloodHound data collector (LDAP)
+    binaries: [bloodhound-python, bloodhound.py]
+    pipx: bloodhound
+    git: https://github.com/dirkjanm/BloodHound.py.git
+
+  bloodyad:
+    description: AD privilege-escalation swiss army knife (read-only inspection)
+    binaries: [bloodyAD]
+    pipx: bloodyAD
+    git: https://github.com/CravateRouge/bloodyAD.git
+
+  certipy:
+    description: Active Directory Certificate Services enumeration and abuse
+    binaries: [certipy]
+    pipx: certipy-ad
+    git: https://github.com/ly4k/Certipy.git
+
 # What each group of future modules needs. `tools check` reports readiness.
 #   requires      all must be available
 #   requires_any  at least one must be available

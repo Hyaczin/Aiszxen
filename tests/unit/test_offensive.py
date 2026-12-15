@@ -74,6 +74,8 @@ def _config(**overrides) -> OffensiveConfig:
         allow_kerberoasting=False,
         allow_pass_the_hash=False,
         allow_dcsync=False,
+        allow_laps_gmsa_read=False,
+        allow_adcs_enrolment=False,
         allow_persistence=False,
         allow_destructive=False,
         allow_bruteforce=False,
@@ -158,6 +160,64 @@ def test_validator_accepts_kerberoast_when_enabled_and_requires_approval():
     assert out.risk == "intrusive" and out.approval_required is True
 
 
+def test_validator_accepts_ad_recon():
+    v = _validator()
+    candidate = IntentCandidate(type="ad_recon", target="10.10.10.5",
+                                payload={"domain": "corp.local", "username": "svc", "password": "p"}, rationale="x")
+    out = v.validate(candidate, mode="auto")
+    assert out.risk == "active_noisy" and out.approval_required is False
+
+
+def test_validator_blocks_gmsa_read_when_disabled():
+    v = _validator()
+    candidate = IntentCandidate(type="gmsa_read", target="10.10.10.5",
+                                payload={"domain": "corp.local", "username": "svc", "password": "p"},
+                                rationale="x")
+    with pytest.raises(IntentRejected, match="gmsa_read"):
+        v.validate(candidate, mode="auto")
+
+
+def test_validator_accepts_gmsa_read_when_enabled():
+    v = _validator(_config(allow_laps_gmsa_read=True))
+    candidate = IntentCandidate(type="gmsa_read", target="10.10.10.5",
+                                payload={"domain": "corp.local", "username": "svc", "password": "p",
+                                         "account": "svc_gmsa$"},
+                                rationale="x")
+    out = v.validate(candidate, mode="auto")
+    assert out.risk == "intrusive" and out.approval_required is True
+
+
+def test_validator_blocks_adcs_enrol_when_disabled():
+    v = _validator()
+    candidate = IntentCandidate(type="adcs_enrol", target="10.10.10.5",
+                                payload={"domain": "corp.local", "username": "svc", "password": "p",
+                                         "ca": "corp-CA", "template": "ESC1", "upn": "admin@corp.local"},
+                                rationale="x")
+    with pytest.raises(IntentRejected, match="adcs_enrol"):
+        v.validate(candidate, mode="auto")
+
+
+def test_validator_accepts_adcs_enrol_when_enabled():
+    v = _validator(_config(allow_adcs_enrolment=True))
+    candidate = IntentCandidate(type="adcs_enrol", target="10.10.10.5",
+                                payload={"domain": "corp.local", "username": "svc", "password": "p",
+                                         "ca": "corp-CA", "template": "ESC1", "upn": "admin@corp.local"},
+                                rationale="x")
+    out = v.validate(candidate, mode="auto")
+    assert out.risk == "intrusive" and out.approval_required is True
+
+
+def test_ad_secret_pairs_extracts_name_secret_lines():
+    from aiszx.offensive.tools.adapters import _ad_secret_pairs
+
+    text = ("LDAP  10.10.10.5  389  LAB.LOCAL  svc_gmsa$  abc123hash\n"
+            "PC01$:Sup3rS3cret\n"
+            "ignored-line\n")
+    pairs = _ad_secret_pairs(text)
+    assert ("svc_gmsa$", "abc123hash") in pairs
+    assert ("PC01$", "Sup3rS3cret") in pairs
+
+
 def test_validator_rejects_bad_ntlm_hash():
     v = _validator(_config(allow_pass_the_hash=True))
     candidate = IntentCandidate(type="pass_the_hash", target="10.10.10.5",
@@ -228,6 +288,34 @@ def test_validator_accepts_xxe_test():
                                 payload={}, rationale="x")
     out = v.validate(candidate, mode="auto")
     assert out.risk == "active_noisy"
+
+
+def test_validator_accepts_jwt_test():
+    v = _validator()
+    candidate = IntentCandidate(type="jwt_test", target="http://app.lab.local/admin",
+                                payload={}, rationale="x")
+    out = v.validate(candidate, mode="auto")
+    assert out.risk == "active_noisy"
+
+
+def test_validator_accepts_deserialization_test():
+    v = _validator()
+    candidate = IntentCandidate(type="deserialization_test", target="http://app.lab.local/api",
+                                payload={"content_type": "json"}, rationale="x")
+    out = v.validate(candidate, mode="auto")
+    assert out.risk == "active_noisy"
+
+
+def test_wired_knowledge_techniques_have_adapters():
+    from aiszx.offensive.models import INTENT_TYPES
+    from aiszx.offensive.tools import adapters
+    reg = load_techniques()
+    knowledge_only = {"mail_poisoning_lfi", "rate_limit_header_bypass"}
+    for name, tech in reg.techniques.items():
+        if name in knowledge_only:
+            continue
+        assert tech.intent in INTENT_TYPES, f"technique {name} references unknown intent {tech.intent!r}"
+        assert callable(getattr(adapters, tech.intent, None)), f"no adapter for intent {tech.intent!r}"
 
 
 def test_oob_server_records_hits():
@@ -831,6 +919,21 @@ def test_findings_gate_promotes_confirmed_assets():
     drafts = [d for d, _ in drafts_from_assets(assets)]
     assert drafts[0].classification == CONFIRMED
     assert drafts[1].classification == HYPOTHESIS
+
+
+def test_findings_gate_promotes_privesc_and_ad_observations():
+    from aiszx.assessment.model import POTENTIAL
+    from aiszx.offensive.findings import drafts_from_assets
+    assets = [
+        _asset("privesc", "privesc:10.10.10.5", {"host": "10.10.10.5", "flags": ["sudo rules found"], "sudo": True}),
+        _asset("privesc", "privesc:10.10.10.6", {"host": "10.10.10.6", "flags": []}),
+        _asset("ad_observation", "ad:10.10.10.5:unconstrained_delegation",
+               {"type": "unconstrained_delegation", "host": "10.10.10.5", "account": "DC01$"}),
+    ]
+    drafts = [d for d, _ in drafts_from_assets(assets)]
+    assert len(drafts) == 2  # the empty privesc asset produces no finding
+    assert drafts[0].rule_id == "OFF-PRIVESC-001" and drafts[0].classification == POTENTIAL
+    assert drafts[1].rule_id == "OFF-AD-001" and drafts[1].classification == POTENTIAL
 
 
 def test_planner_enum_proposes_service_enum():

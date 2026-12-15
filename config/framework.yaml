@@ -44,6 +44,8 @@ offensive:
   allow_kerberoasting: false        # GetUserSPNs: request service tickets and extract their TGS hashes
   allow_pass_the_hash: false        # netexec -H: authenticate with an NTLM hash (lateral movement)
   allow_dcsync: false               # secretsdump -just-dc: replicate credentials from a domain controller
+  allow_laps_gmsa_read: false       # netexec ldap --laps/--gmsa: read LAPS/gMSA passwords the account may read
+  allow_adcs_enrolment: false       # certipy req: request a certificate for an operator-specified template/CA
   allow_persistence: false          # not implemented; reserved so a future adapter cannot silently enable it
   allow_destructive: false          # no destructive adapter exists; a future one stays disabled by default
   allow_bruteforce: false           # hydra wordlist brute force; HIGH lockout/DoS risk — enable only for targets without lockout
@@ -61,6 +63,8 @@ offensive:
     - ssrf_test
     - nosqli_test
     - xxe_test
+    - jwt_test
+    - deserialization_test
     - vhost_discovery
     - upload_test
     - mimikatz_dump
@@ -99,6 +103,10 @@ offensive:
     - rpc_enum
     - bruteforce
     - authenticated_scan
+    - ad_recon
+    - gmsa_read
+    - laps_read
+    - adcs_enrol
   blocked_intent_types: [persistence]
   approvals:
     assisted: all                   # every action needs an explicit human decision
@@ -123,6 +131,8 @@ offensive:
     ssrf_test: 120
     nosqli_test: 120
     xxe_test: 120
+    jwt_test: 120
+    deserialization_test: 120
     vhost_discovery: 300
     upload_test: 120
     mimikatz_dump: 180
@@ -140,6 +150,10 @@ offensive:
     lateral_exec: 180
     persistence: 60
     authenticated_scan: 600
+    ad_recon: 180
+    gmsa_read: 180
+    laps_read: 180
+    adcs_enrol: 300
   max_output_bytes: 5242880
   wordlist: null                    # null -> bundled minimal web-content list
   nuclei_templates: null            # null -> nuclei's installed default templates

@@ -141,6 +141,7 @@ class HttpProbe(Module):
         # Observations for the assessment stage (Milestone 7)
         if resp.status is None:
             res.limitations.append("no HTTP response parsed from the endpoint")
+            res.inconclusive = True
         else:
             missing = [h for h in web.SECURITY_HEADERS if h not in resp.headers]
             if ep.scheme == "https" and "strict-transport-security" not in resp.headers:

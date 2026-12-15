@@ -122,15 +122,17 @@ class IntentValidator:
             raise IntentRejected("target is empty, too long or contains control characters")
         if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
                            "cmd_injection_test", "xss_test", "ssti_test", "lfi_test", "ssrf_test",
-                           "nosqli_test", "xxe_test", "upload_test", "rce_command", "post_recon", "local_privesc_check",
+                           "nosqli_test", "xxe_test", "upload_test", "jwt_test", "deserialization_test",
+                           "rce_command", "post_recon", "local_privesc_check",
                            "authenticated_scan", "mattermost_harvest"):
             return self._url(raw)
         if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec",
-                           "kerberoast", "pass_the_hash", "dcsync",
+                           "kerberoast", "pass_the_hash", "dcsync", "gmsa_read", "laps_read",
+                           "adcs_enrol",
                            "reverse_shell", "post_session", "local_exploit",
                            "port_scan", "ftp_enum", "smb_enum", "snmp_enum", "service_enum",
                            "vhost_discovery", "bruteforce", "mimikatz_dump", "windows_privesc_check",
-                           "hash_crack", "ssh_privesc_check", *NSE_ENUM_TYPES):
+                           "hash_crack", "ssh_privesc_check", "ad_recon", *NSE_ENUM_TYPES):
             return self._hostport(raw)
         raise IntentRejected(f"no target validator for {intent_type}")
 
@@ -208,7 +210,8 @@ class IntentValidator:
     def _check_scope(self, target: str, intent_type: str) -> None:
         check = urlparse(target).hostname if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
                                                              "cmd_injection_test", "xss_test", "ssti_test", "lfi_test",
-                                                             "ssrf_test", "nosqli_test", "xxe_test", "upload_test", "rce_command",
+                                                             "ssrf_test", "nosqli_test", "xxe_test", "upload_test",
+                                                             "jwt_test", "deserialization_test", "rce_command",
                                                              "post_recon", "local_privesc_check", "authenticated_scan",
                                                              "mattermost_harvest") else target
         if check is None:
@@ -336,6 +339,36 @@ class IntentValidator:
         if intent_type == "xxe_test":
             self._keys(payload, set())
             return {}
+        if intent_type == "jwt_test":
+            self._keys(payload, {"token", "cookie_name"})
+            token = payload.get("token")
+            if token is not None:
+                if not isinstance(token, str) or not (1 <= len(token) <= 4096) or CONTROL.search(token):
+                    raise IntentRejected("jwt_test token must be a compact JWT string without control characters")
+                if not re.fullmatch(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*", token):
+                    raise IntentRejected("jwt_test token must be a compact JWT (header.payload.signature)")
+            cookie_name = payload.get("cookie_name")
+            if cookie_name is not None:
+                if not isinstance(cookie_name, str) or not re.fullmatch(r"[A-Za-z0-9_.\-]{1,128}", cookie_name):
+                    raise IntentRejected("jwt_test cookie_name is invalid")
+            clean = {}
+            if token is not None:
+                clean["token"] = token
+            if cookie_name is not None:
+                clean["cookie_name"] = cookie_name
+            return clean
+        if intent_type == "deserialization_test":
+            self._keys(payload, {"data", "content_type"})
+            data = payload.get("data")
+            if data is not None:
+                if not isinstance(data, str) or len(data) > 2048 or CONTROL.search(data):
+                    raise IntentRejected("deserialization_test data must be a short, control-free string")
+                if not re.fullmatch(r"[ -~]{0,2048}", data):
+                    raise IntentRejected("deserialization_test data contains unsupported characters")
+            content_type = str(payload.get("content_type", "json")).lower()
+            if content_type not in ("json", "xml", "form"):
+                raise IntentRejected("deserialization_test content_type must be json, xml or form")
+            return {**( {"data": data} if data else {}), "content_type": content_type}
         if intent_type == "nosqli_test":
             self._keys(payload, {"data", "method", "payload"})
             data = payload.get("data")
@@ -491,6 +524,9 @@ class IntentValidator:
         if intent_type == "kerberoast":
             self._keys(payload, {"domain", "username", "password"})
             return self._domain_creds(payload)
+        if intent_type == "ad_recon":
+            self._keys(payload, {"domain", "username", "password"})
+            return self._domain_creds(payload)
         if intent_type == "pass_the_hash":
             self._keys(payload, {"protocol", "username", "hash", "domain", "command"})
             protocol = str(payload.get("protocol", "smb")).lower()
@@ -513,6 +549,30 @@ class IntentValidator:
         if intent_type == "dcsync":
             self._keys(payload, {"domain", "username", "password"})
             return self._domain_creds(payload)
+        if intent_type in ("gmsa_read", "laps_read"):
+            self._keys(payload, {"domain", "username", "password", "account"})
+            creds = self._domain_creds(payload)
+            account = payload.get("account")
+            if account is not None:
+                if not isinstance(account, str) or not re.fullmatch(r"[A-Za-z0-9._@\\$-]{1,128}", account):
+                    raise IntentRejected(f"{intent_type} account is invalid")
+                creds["account"] = account
+            return creds
+        if intent_type == "adcs_enrol":
+            self._keys(payload, {"domain", "username", "password", "ca", "template", "upn"})
+            creds = self._domain_creds(payload)
+            ca = payload.get("ca")
+            if not isinstance(ca, str) or not (1 <= len(ca) <= 256) or CONTROL.search(ca):
+                raise IntentRejected("adcs_enrol ca is invalid")
+            template = payload.get("template")
+            if not isinstance(template, str) or not (1 <= len(template) <= 256) or CONTROL.search(template):
+                raise IntentRejected("adcs_enrol template is invalid")
+            upn = payload.get("upn")
+            if not isinstance(upn, str) or not (1 <= len(upn) <= 256) or CONTROL.search(upn) \
+                    or not re.fullmatch(r"[A-Za-z0-9._@\\-]{1,256}", upn):
+                raise IntentRejected("adcs_enrol upn is invalid")
+            creds.update({"ca": ca, "template": template, "upn": upn})
+            return creds
         if intent_type == "rce_command":
             self._keys(payload, {"vector", "command"})
             vector = payload.get("vector")

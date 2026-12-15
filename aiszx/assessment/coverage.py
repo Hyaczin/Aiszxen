@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any, Iterable
 
 from aiszx.core.ids import new_id
@@ -42,12 +43,13 @@ from aiszx.db.connection import Database
 
 REPORTED, FOLLOW_UP, NO_ISSUE = "reported", "needs_follow_up", "no_issue_found"
 SKIPPED, FAILED, INCOMPLETE = "skipped", "failed", "incomplete"
+INCONCLUSIVE = "inconclusive"
 NOT_APPLICABLE, NOT_RUN = "not_applicable", "not_run"
 RULED_OUT = "ruled_out"
 VERDICTS = (RULED_OUT, FOLLOW_UP, NOT_APPLICABLE)
 # most attention first: used to pick one outcome per cell of the engagement matrix
-ATTENTION = (FAILED, INCOMPLETE, FOLLOW_UP, REPORTED, NOT_RUN, SKIPPED, NO_ISSUE, RULED_OUT, NOT_APPLICABLE)
-OPEN = (FAILED, INCOMPLETE, FOLLOW_UP)
+ATTENTION = (FAILED, INCOMPLETE, INCONCLUSIVE, FOLLOW_UP, REPORTED, NOT_RUN, SKIPPED, NO_ISSUE, RULED_OUT, NOT_APPLICABLE)
+OPEN = (FAILED, INCOMPLETE, INCONCLUSIVE, FOLLOW_UP)
 TENTATIVE = ("requires_manual_validation", "unverified_hypothesis")
 
 
@@ -140,11 +142,32 @@ def verdicts(db: Database, target_id: str) -> dict[tuple[str, str], Any]:
         "SELECT * FROM coverage_verdicts WHERE target_id = ? ORDER BY scope, unit_key", (target_id,))}
 
 
-def derive(db: Database, target_id: str, service_categories: Iterable[str] | None = None) -> list[CoverageItem]:
+def _unit_inconclusive(data_dir: Path | None, row) -> bool:
+    """Whether a completed unit's parsed result was marked ``inconclusive`` (check not fully performed)."""
+    if data_dir is None:
+        return False
+    output_dir = row["output_dir"]
+    workspace = row["workspace_path"]
+    if not output_dir or not workspace:
+        return False
+    result_file = data_dir / workspace / output_dir / "parsed" / "result.json"
+    try:
+        data = json.loads(result_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(isinstance(data, dict) and data.get("inconclusive"))
+
+
+def derive(db: Database, target_id: str, service_categories: Iterable[str] | None = None,
+           data_dir: Path | None = None) -> list[CoverageItem]:
     """The coverage ledger of a target. ``service_categories`` = categories of its identified services
-    (None when no service identification has completed: then nothing is called not applicable)."""
+    (None when no service identification has completed: then nothing is called not applicable).
+
+    ``data_dir`` enables reading a completed unit's ``inconclusive`` flag from its parsed result, so a
+    check that ran but could not be fully performed is reported ``inconclusive`` rather than
+    ``no_issue_found``."""
     rows = db.query(
-        "SELECT u.*, e.run_id FROM module_executions u JOIN executions e ON e.id = u.execution_id"
+        "SELECT u.*, e.run_id, e.workspace_path FROM module_executions u JOIN executions e ON e.id = u.execution_id"
         " WHERE e.target_id = ? ORDER BY e.started_at DESC, e.run_id DESC, u.ended_at DESC", (target_id,))
     latest_any: dict[tuple[str, str], Any] = {}
     latest_done: dict[tuple[str, str], Any] = {}
@@ -162,7 +185,10 @@ def derive(db: Database, target_id: str, service_categories: Iterable[str] | Non
         if done is not None:
             found = cites.get(key, [])
             tentative = [fid for fid, cls in found if cls in TENTATIVE]
-            outcome = FOLLOW_UP if tentative else REPORTED if found else NO_ISSUE
+            if found:
+                outcome = FOLLOW_UP if tentative else REPORTED
+            else:
+                outcome = INCONCLUSIVE if _unit_inconclusive(data_dir, done) else NO_ISSUE
             item = CoverageItem(family, module, unit, outcome, run_id=done["run_id"], finished_at=done["ended_at"],
                                 duration_s=duration_seconds(done["started_at"], done["ended_at"]),
                                 findings=[fid for fid, _ in found])
@@ -263,4 +289,4 @@ def service_categories(app, target_id: str) -> set[str] | None:
 
 
 def for_target(app, target) -> list[CoverageItem]:
-    return derive(app.db, target.id, service_categories(app, target.id))
+    return derive(app.db, target.id, service_categories(app, target.id), app.config.data_dir)

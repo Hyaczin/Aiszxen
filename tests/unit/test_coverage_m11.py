@@ -72,6 +72,24 @@ def test_coverage_outcomes(app):
     assert fid not in again[(cited[0].module, cited[0].unit)].findings
 
 
+def test_inconclusive_outcome(app):
+    # a completed unit whose parsed result is marked inconclusive must not read "no_issue_found"
+    scan(app, "recon.tcp_ports", "recon.service_id")
+    t = tid(app)
+    row = app.db.query_one(
+        "SELECT u.output_dir, e.workspace_path FROM module_executions u JOIN executions e ON e.id = u.execution_id"
+        " WHERE u.module_id = 'recon.tcp_ports' AND u.state = 'COMPLETED' ORDER BY u.ended_at DESC LIMIT 1")
+    result_file = app.config.data_dir / row["workspace_path"] / row["output_dir"] / "parsed" / "result.json"
+    data = json.loads(result_file.read_text(encoding="utf-8"))
+    data["inconclusive"] = True
+    result_file.write_text(json.dumps(data), encoding="utf-8")
+
+    tcp = [i for i in C.derive(app.db, t, None, app.config.data_dir) if i.module == "recon.tcp_ports"]
+    assert tcp and tcp[0].outcome == "inconclusive"
+    # without a data_dir the flag is not consulted (backward compatible)
+    assert [i for i in C.derive(app.db, t, None) if i.module == "recon.tcp_ports"][0].outcome == "no_issue_found"
+
+
 def test_failed_and_newer_attempt(app):
     first = scan(app, "recon.tcp_ports", "recon.service_id")
     second = scan(app, "recon.tcp_ports", "recon.service_id")

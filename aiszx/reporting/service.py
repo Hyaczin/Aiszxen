@@ -175,7 +175,7 @@ def compare_and_store(app, engagement_slug: str, target_raw: str, from_run: str 
                       to_run: str | None = None) -> tuple[dict[str, Any], Path]:
     eng = app.engagements().get(engagement_slug)
     target = app.targets().get(eng, target_raw)
-    result = Comparator(app.db, target.id).compare(from_run, to_run)
+    result = Comparator(app.db, target.id, app.config.data_dir).compare(from_run, to_run)
     result = {"target": target.canonical, "engagement": eng.slug, "compared_at": iso(), **result}
     stamp = result["compared_at"].replace(":", "").replace("-", "")[:15]
     path = app.layout.target_dir(eng.slug, target.slug) / "history" / f"compare_{stamp}.json"

@@ -7,7 +7,6 @@ may add suggestions, but they pass through exactly the same validator.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from ipaddress import ip_address
 from urllib.parse import parse_qsl, urlparse
@@ -71,9 +70,10 @@ class Planner:
             candidates = [c for c in candidates if c.type in
                           ("port_scan", "http_probe", "content_discovery", "vuln_scan", "sqli_test",
                            "cmd_injection_test", "xss_test", "ssti_test", "lfi_test", "ssrf_test",
-                           "nosqli_test", "vhost_discovery", "upload_test", "hash_crack", "mattermost_harvest",
-                           "exploit_check", "rce_command", "post_recon", "local_privesc_check",
-                           "reverse_shell", "post_session", "local_exploit", "authenticated_scan")]
+                           "nosqli_test", "jwt_test", "deserialization_test", "vhost_discovery", "upload_test",
+                           "hash_crack", "mattermost_harvest", "exploit_check", "rce_command",
+                           "post_recon", "local_privesc_check", "reverse_shell", "post_session",
+                           "local_exploit", "authenticated_scan")]
         if self._llm.enabled:
             try:
                 from aiszx.offensive.context import summarize
@@ -263,6 +263,27 @@ class Planner:
                     rationale=f"Test the file upload field {file_fields[0]} on {url} for unrestricted upload.",
                     anchors=[self._anchor(form)],
                 ))
+        # JWT alg=none on auth-protected endpoints; unsafe deserialisation on JSON/XML APIs.
+        for wall in assets.get("auth_required", []):
+            wall_url = wall.value.get("url")
+            if not wall_url:
+                continue
+            candidates.append(IntentCandidate(
+                type="jwt_test", target=wall_url, payload={}, confidence="low",
+                rationale=f"Test {wall_url} for the JWT alg=none signature bypass (auth wall detected).",
+                anchors=[self._anchor(wall)],
+            ))
+        for ep in endpoints:
+            ep_url = ep.value.get("url") or ""
+            ctype = (ep.value.get("content_type") or "").lower()
+            if not ep_url or not any(t in ctype for t in ("json", "xml")):
+                continue
+            candidates.append(IntentCandidate(
+                type="deserialization_test", target=ep_url,
+                payload={"content_type": "json" if "json" in ctype else "xml"}, confidence="low",
+                rationale=f"Test {ep_url} for unsafe deserialisation (prototype pollution / phar).",
+                anchors=[self._anchor(ep)],
+            ))
         if not candidates:
             notes.append("no eligible services or web endpoints for enumeration")
         return candidates
@@ -382,6 +403,14 @@ class Planner:
                     confidence="medium",
                     rationale=(f"Kerberoast the domain {domain} using the validated account "
                                f"{cred.value.get('username')} to look for weak service accounts."),
+                    anchors=[f"asset:credential:{cred.key}"],
+                ))
+                candidates.append(IntentCandidate(
+                    type="ad_recon", target=host,
+                    payload={"domain": domain, "username": cred.value.get("username"),
+                             "password": cred.value.get("password")},
+                    confidence="medium",
+                    rationale=f"Enumerate the AD credential graph (delegation, gMSA) for {domain}.",
                     anchors=[f"asset:credential:{cred.key}"],
                 ))
                 if cred.value.get("admin"):
@@ -615,26 +644,3 @@ class Planner:
                 targets.append((proto, host))
         return list(dict.fromkeys(targets))
 
-
-def store_asset(assets: dict[str, list[Asset]], kind: str, key: str) -> Asset | None:
-    for asset in assets.get(kind, []):
-        if key in (asset.key, f"http://{asset.key}", f"https://{asset.key}"):
-            return asset
-    return None
-
-
-def candidate_json(candidate: IntentCandidate) -> dict:
-    return {
-        "type": candidate.type, "target": candidate.target, "payload": candidate.payload,
-        "rationale": candidate.rationale, "confidence": candidate.confidence,
-        "source": candidate.source, "source_ref": candidate.source_ref, "requires": candidate.requires,
-        "anchors": candidate.anchors, "phase": candidate.phase,
-    }
-
-
-def fingerprint(candidate: IntentCandidate) -> str:
-    return candidate.fingerprint()
-
-
-def deterministic_json(value: object) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"))
