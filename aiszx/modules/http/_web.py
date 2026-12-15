@@ -1,10 +1,11 @@
 """Shared web helpers: which endpoints to test, URL building, HTTP response parsing.
 
 Endpoints = every open TCP service classified ``http``/``https`` (WinRM excluded) × every host name
-to present: the target address, the target hostname (if the target was registered by name), and
-virtual hosts given per run (``enumerate --vhost``) or in the module options. Connections always go
-to the pinned in-scope address; virtual hosts are sent as the Host header / SNI (``curl --resolve``),
-so nothing depends on editing /etc/hosts.
+to present: the target address (IP target) or the target hostname (hostname target), plus virtual
+hosts given per run (``enumerate --vhost``) or in the module options. A hostname target is presented
+by name only — its bare address form is not duplicated, because the name form already connects to the
+pinned address with the correct Host header / SNI (``curl --resolve``), so nothing depends on editing
+/etc/hosts.
 """
 
 from __future__ import annotations
@@ -70,9 +71,13 @@ def web_services(services: Iterable[ServiceRecord], skip_categories: Iterable[st
 
 
 def host_names(ctx: PlanContext) -> list[str]:
-    names = [ctx.address]
-    if not ctx.target.identity.is_ip:
-        names.append(ctx.target.canonical)
+    """Host names to present for each web service.
+
+    An IP target is presented by its address; a hostname target by its name (not both — the name
+    already connects to the pinned address, so enumerating the bare address as well would just
+    duplicate every slow check against the same host).
+    """
+    names = [ctx.address] if ctx.target.identity.is_ip else [ctx.target.canonical]
     for v in [*ctx.run_params.get("vhosts", []), *ctx.options.get("vhosts", [])]:
         if v not in names:
             names.append(v)

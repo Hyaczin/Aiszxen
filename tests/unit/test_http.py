@@ -52,8 +52,8 @@ def test_build_url_and_endpoints():
     assert vh.is_vhost and web.resolve_args(vh) == ["--resolve", f"box.htb:80:{TARGET}"]
     assert web.host_header(vh) == ["-H", "Host: box.htb"] and vh.address_url == f"http://{TARGET}/"
     assert web.targets(vh) == [TARGET, "box.htb"]
-    # a hostname target is presented by name automatically
-    assert [e.host for e in web.endpoints(pctx([svc(80, ["http"])], hostname="box.htb"))] == [TARGET, "box.htb"]
+    # a hostname target is presented by name only (the bare address form is not duplicated)
+    assert [e.host for e in web.endpoints(pctx([svc(80, ["http"])], hostname="box.htb"))] == ["box.htb"]
 
 
 def test_parse_headers_last_block_wins():
