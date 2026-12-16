@@ -31,6 +31,7 @@ from aiszx.offensive.models import (
     IntentCandidate,
     PENDING_APPROVAL,
     PROPOSED,
+    SUPERSEDED,
     SessionRecord,
     Task,
     TaskPlan,
@@ -294,12 +295,29 @@ class OffensiveStore:
     def add_intent(self, task_id: str, candidate: IntentCandidate, *, state: str) -> tuple[Intent, bool]:
         now = iso()
         fingerprint = candidate.fingerprint()
-        intent_id = new_intent_id()
         with self.db.transaction():
             row = self.db.query_one(
                 "SELECT * FROM offensive_intents WHERE task_id = ? AND fingerprint = ?", (task_id, fingerprint))
             if row is not None:
+                if row["state"] in (CANCELLED, SUPERSEDED):
+                    # A system-cancelled/superseded intent must not permanently block re-proposal:
+                    # after a budget stop the planner re-proposes the same action (e.g. an approved
+                    # ``rce_command`` that never ran). Reactivate the existing row in place — the
+                    # (task_id, fingerprint) UNIQUE constraint forbids a second row — and clear its
+                    # prior conclusion so it retries as if freshly proposed.
+                    self.db.execute(
+                        "UPDATE offensive_intents SET state = ?, result_json = '{}', error_class = NULL,"
+                        " error_message = NULL, attempts = 0, started_at = NULL, ended_at = NULL, updated_at = ?"
+                        " WHERE id = ? AND task_id = ?",
+                        (state, now, row["id"], task_id))
+                    self.add_node(task_id, f"intent:{row['id']}", "intent", row["id"],
+                                  f"{candidate.type} {candidate.target}", state=state,
+                                  payload={"type": candidate.type, "risk": self._risk(candidate.type),
+                                           "phase": self._phase(candidate), "source": candidate.source})
+                    return self.get_intent(row["id"]), True
+                # Denied/completed/failed/active intents still deduplicate as before.
                 return _intent(row), False
+            intent_id = new_intent_id()
             self.db.execute(
                 "INSERT INTO offensive_intents (id, task_id, type, target, risk, phase, state, payload_json,"
                 " rationale, confidence, source, source_ref, requires_json, anchors_json, fingerprint, created_at,"

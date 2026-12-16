@@ -123,7 +123,7 @@ class IntentValidator:
         if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
                            "cmd_injection_test", "xss_test", "ssti_test", "lfi_test", "ssrf_test",
                            "nosqli_test", "xxe_test", "upload_test", "jwt_test", "deserialization_test",
-                           "rce_command", "post_recon", "local_privesc_check",
+                           "idor_test", "rce_command", "post_recon", "local_privesc_check",
                            "authenticated_scan", "mattermost_harvest"):
             return self._url(raw)
         if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec",
@@ -369,6 +369,14 @@ class IntentValidator:
             if content_type not in ("json", "xml", "form"):
                 raise IntentRejected("deserialization_test content_type must be json, xml or form")
             return {**( {"data": data} if data else {}), "content_type": content_type}
+        if intent_type == "idor_test":
+            self._keys(payload, {"parameter"})
+            param = payload.get("parameter")
+            if param is not None and (not isinstance(param, str) or not re.fullmatch(r"[A-Za-z0-9_.\[\]-]{1,128}", param)):
+                raise IntentRejected("idor_test parameter is invalid")
+            if not urlparse(target).query:
+                raise IntentRejected("idor_test needs a URL with a query string")
+            return {**( {"parameter": param} if param else {})}
         if intent_type == "nosqli_test":
             self._keys(payload, {"data", "method", "payload"})
             data = payload.get("data")

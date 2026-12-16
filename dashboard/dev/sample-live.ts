@@ -9,7 +9,7 @@ const missing: Reply = { status: 404, body: { error: "not_found" } };
 const CAP: Json = { passive: 20, active_safe: 20, active_noisy: 10 };
 const STEPS: Json = { passive: 1, active_safe: 1, active_noisy: 2, intrusive: 2, destructive: 3 };
 const POLICY = { always_gated_risks: ["intrusive", "destructive"], assisted: "all", semi_auto_gated_risks: ["active_noisy"], auto_gated_risks: [] };
-const ENDED = ["stopped", "completed", "failed", "budget_exhausted"];
+const ENDED = ["stopped", "completed", "failed"];
 
 export function liveBackend({ target = "10.10.11.42", other = "10.10.11.58", slug = "htb-labs" } = {}) {
   let n = 0;

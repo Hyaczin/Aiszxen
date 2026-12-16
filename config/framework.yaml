@@ -62,6 +62,7 @@ offensive:
     - lfi_test
     - ssrf_test
     - nosqli_test
+    - idor_test
     - xxe_test
     - jwt_test
     - deserialization_test
@@ -130,6 +131,7 @@ offensive:
     lfi_test: 120
     ssrf_test: 120
     nosqli_test: 120
+    idor_test: 120
     xxe_test: 120
     jwt_test: 120
     deserialization_test: 120

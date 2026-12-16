@@ -394,8 +394,8 @@ text/payloads are redacted. A full worked example of every live shape is in **`.
 
 ### Enum vocabularies (exact)
 - **task.status**: `created | running | waiting_approval | stopped | completed | failed | budget_exhausted`.
-  Terminal: `stopped`, `completed`, `failed`, `budget_exhausted`. `active` (a boolean in the summary) is
-  true for `created | running | waiting_approval`.
+  Terminal: `stopped`, `completed`, `failed`. `budget_exhausted` is resumable (raise the budget, then
+  resume/continue). `active` (a boolean in the summary) is true for `created | running | waiting_approval`.
 - **task.phase**: `recon | enum | attack | validation | post | reporting`.
 - **mode**: `assisted | semi_auto | auto`.
 - **objective**: `full | web | credentials | ad | custom`.

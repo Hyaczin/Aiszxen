@@ -72,7 +72,8 @@ export interface Graph {
   edges?: Record<string, unknown>[];
 }
 
-const ENDED = ["stopped", "completed", "failed", "budget_exhausted"];
+const ENDED = ["stopped", "completed", "failed"];
+// "budget_exhausted" is deliberately excluded: raising the budget and resuming is allowed.
 export const hasEnded = (task: Task | undefined) => ENDED.includes(task?.status ?? "");
 /** "stopped" is only ever the server's word. Until then a requested stop is "stopping". */
 export const isStopping = (task: Task | undefined) => !!task?.stop_requested && !hasEnded(task);

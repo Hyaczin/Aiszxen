@@ -22,6 +22,7 @@ PRODUCES = {
     "lfi_test": ["vulnerability"],
     "ssrf_test": ["vulnerability"],
     "nosqli_test": ["vulnerability", "session"],
+    "idor_test": ["vulnerability"],
     "xxe_test": ["vulnerability"],
     "jwt_test": ["vulnerability"],
     "deserialization_test": ["vulnerability"],

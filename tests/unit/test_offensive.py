@@ -955,6 +955,35 @@ def test_planner_attack_proposes_credential_validation():
     assert cvals and all(c.payload["protocol"] == "smb" for c in cvals)
 
 
+def test_validator_accepts_idor_test_and_requires_query():
+    v = _validator()
+    ok = v.validate(IntentCandidate(type="idor_test", target="http://app.lab.local/users?id=1",
+                                    payload={"parameter": "id"}, rationale="x"), mode="auto")
+    assert ok.risk == "active_noisy" and ok.payload == {"parameter": "id"}
+    with pytest.raises(IntentRejected, match="query"):
+        v.validate(IntentCandidate(type="idor_test", target="http://app.lab.local/users",
+                                   payload={}, rationale="x"), mode="auto")
+
+
+def test_planner_injection_intents_route_by_hint():
+    assert set(Planner._injection_intents(["id"], form=False)) == {"sqli_test", "idor_test"}
+    assert set(Planner._injection_intents(["file"], form=False)) == {"lfi_test"}
+    assert set(Planner._injection_intents(["username", "password"], form=True)) == {"sqli_test", "nosqli_test"}
+    assert set(Planner._injection_intents(["something"], form=False)) == {"sqli_test", "xss_test"}
+    # IDOR is query-only and NoSQLi is form-only: cross-context hints are filtered out.
+    assert "idor_test" not in Planner._injection_intents(["id"], form=True)
+    assert "nosqli_test" not in Planner._injection_intents(["user"], form=False)
+
+
+def test_findings_maps_idor():
+    from aiszx.offensive.findings import drafts_from_assets
+    drafts = [d for d, _ in drafts_from_assets([
+        _asset("vulnerability", "idor:http://x/u", {"type": "idor", "url": "http://x/u", "parameter": "id"})])]
+    assert len(drafts) == 1 and drafts[0].rule_id == "OFF-INJ-001"
+    assert drafts[0].severity == "medium"
+    assert drafts[0].title.startswith("Insecure direct object reference")
+
+
 # -- store -------------------------------------------------------------------
 
 def test_store_task_intent_asset_lifecycle(services, config, db):
@@ -991,6 +1020,38 @@ def test_store_task_intent_asset_lifecycle(services, config, db):
     assert store.get_intent(intent.id).state == "completed"
     assert len(store.assets(task.id)) == 1
     assert [e["event"] for e in store.events(task.id)].count("intent.attempt") == 1
+
+
+def test_budget_exhausted_is_resumable_not_terminal():
+    """Raising the budget and continuing must be possible, so budget_exhausted is not terminal."""
+    from aiszx.offensive.models import BUDGET_EXHAUSTED, TERMINAL_TASK_STATES
+
+    assert BUDGET_EXHAUSTED not in TERMINAL_TASK_STATES
+
+
+def test_cancelled_intent_can_be_reproposed(services, config, db):
+    """A system-cancelled intent must not block re-proposal (fingerprint dedup skips it)."""
+    services["scope"].add(services["default"], "10.10.10.0/24")
+    target = services["targets"].add("default", "10.10.10.5").target
+    store = OffensiveStore(db, config.data_dir)
+    task = store.create_task(
+        engagement_id=services["default"].id, target_id=target.id, target_name=target.canonical,
+        goal="g", objective="web", mode="assisted", phase="attack",
+        run_id="run-1", run_dir="targets/default/10.10.10.5/runs/run-1",
+        pinned_address="10.10.10.5", budget={}, owner_pid=None, owner_host=None,
+    )
+    candidate = IntentCandidate(type="rce_command", target="http://10.10.10.5/x",
+                                payload={"vector": "sqlmap", "command": "id"},
+                                rationale="r", confidence="low")
+    first, created = store.add_intent(task.id, candidate, state="approved")
+    assert created
+
+    store.cancel_open(task.id)  # a budget stop cancels the approved intent before it runs
+    assert store.get_intent(first.id).state == "cancelled"
+
+    # After raising the budget, the planner re-proposes the same action; it must not be deduped away.
+    again, recreated = store.add_intent(task.id, candidate, state="approved")
+    assert recreated and again.id != first.id
 
 
 # -- runner ------------------------------------------------------------------

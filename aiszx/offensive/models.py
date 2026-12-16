@@ -23,7 +23,10 @@ STOPPED = "stopped"
 COMPLETED = "completed"
 FAILED = "failed"
 BUDGET_EXHAUSTED = "budget_exhausted"
-TERMINAL_TASK_STATES = (COMPLETED, FAILED, BUDGET_EXHAUSTED, STOPPED)
+# ``budget_exhausted`` is deliberately NOT terminal: it means "you have spent your configured
+# budget", and the recovery is to raise it and ``continue``/``resume`` from the already-discovered
+# graph instead of starting over. Stopping, completing or failing are the true terminal states.
+TERMINAL_TASK_STATES = (COMPLETED, FAILED, STOPPED)
 ACTIVE_TASK_STATES = (CREATED, RUNNING, WAITING_APPROVAL)
 
 # Intent lifecycle -----------------------------------------------------------
@@ -139,6 +142,8 @@ INTENT_TYPES: dict[str, IntentTypeSpec] = {
                        "Test a URL's query parameters for server-side request forgery via an out-of-band callback."),
         IntentTypeSpec("nosqli_test", "attack", "active_noisy", "curl",
                        "Test a login/search endpoint for NoSQL injection with a bounded payload set."),
+        IntentTypeSpec("idor_test", "attack", "active_noisy", "curl",
+                       "Test a parameter that looks like an object reference for missing per-object authorisation."),
         IntentTypeSpec("xxe_test", "attack", "active_noisy", "curl",
                        "Test an XML endpoint for XML external entity injection via a bounded payload set."),
         IntentTypeSpec("jwt_test", "attack", "active_noisy", "curl",

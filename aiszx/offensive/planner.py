@@ -7,6 +7,7 @@ may add suggestions, but they pass through exactly the same validator.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from ipaddress import ip_address
 from urllib.parse import parse_qsl, urlparse
@@ -36,6 +37,29 @@ _SERVICE_INTENT_BY_NAME = {
     "smtp": "smtp_enum", "mssql": "mssql_enum", "ms-sql-s": "mssql_enum", "ms-sql-m": "mssql_enum",
     "rdp": "rdp_enum", "ms-wbt-server": "rdp_enum", "rpcbind": "rpc_enum", "sunrpc": "rpc_enum",
 }
+
+# Injection intents applicable to a GET query string vs a submitted form body (the NoSQLi adapter
+# needs an explicit form body, and LFI/SSRF/IDOR operate on the query string).
+_QUERY_INTENTS = ("sqli_test", "cmd_injection_test", "xss_test", "lfi_test", "ssrf_test", "idor_test")
+_FORM_INTENTS = ("sqli_test", "cmd_injection_test", "xss_test", "nosqli_test")
+
+# Parameter-name tokens -> the injection intents worth trying when a query/field name suggests that
+# sink class. Routing by name keeps the matrix bounded (instead of firing every class at every input);
+# unknown names fall back to a minimal default in ``Planner._injection_intents``.
+_PARAM_HINTS: tuple[tuple[str, str], ...] = (
+    ("id", "sqli_test"), ("id", "idor_test"),
+    ("uid", "idor_test"), ("uid", "sqli_test"),
+    ("user", "idor_test"), ("user", "sqli_test"), ("user", "nosqli_test"),
+    ("account", "idor_test"), ("account", "sqli_test"),
+    ("order", "idor_test"), ("invoice", "idor_test"), ("ref", "idor_test"), ("object", "idor_test"),
+    ("file", "lfi_test"), ("page", "lfi_test"), ("path", "lfi_test"), ("include", "lfi_test"),
+    ("q", "xss_test"), ("q", "sqli_test"), ("search", "xss_test"), ("search", "sqli_test"),
+    ("query", "xss_test"), ("query", "sqli_test"),
+    ("name", "xss_test"), ("comment", "xss_test"), ("message", "xss_test"),
+    ("url", "ssrf_test"), ("redirect", "ssrf_test"), ("next", "ssrf_test"),
+    ("ip", "cmd_injection_test"), ("cmd", "cmd_injection_test"), ("exec", "cmd_injection_test"),
+    ("host", "cmd_injection_test"), ("target", "cmd_injection_test"),
+)
 
 
 class Planner:
@@ -70,7 +94,8 @@ class Planner:
             candidates = [c for c in candidates if c.type in
                           ("port_scan", "http_probe", "content_discovery", "vuln_scan", "sqli_test",
                            "cmd_injection_test", "xss_test", "ssti_test", "lfi_test", "ssrf_test",
-                           "nosqli_test", "jwt_test", "deserialization_test", "vhost_discovery", "upload_test",
+                           "nosqli_test", "jwt_test", "deserialization_test", "idor_test", "vhost_discovery",
+                           "upload_test",
                            "hash_crack", "mattermost_harvest", "exploit_check", "rce_command",
                            "post_recon", "local_privesc_check", "reverse_shell", "post_session",
                            "local_exploit", "authenticated_scan")]
@@ -155,7 +180,11 @@ class Planner:
                 rationale=f"Enumerate content below {root_url} using a bounded wordlist.",
                 anchors=[self._anchor(root)],
             ))
-        for asset in endpoints[:15]:
+        # Discovery (vuln_scan) stays broad, but the injection matrix is routed by what each
+        # endpoint's input actually *is*: an `id` gets SQLi+IDOR, a `file` gets LFI, a login form
+        # gets SQLi+NoSQLi. This is the bounded, deterministic encoding of "test every input, but
+        # only for the classes the field suggests" instead of firing every class at every endpoint.
+        for asset in endpoints[:10]:
             url = asset.value.get("url") or ""
             anchor = [self._anchor(asset)]
             if (asset.value.get("source") == "content_discovery"
@@ -172,69 +201,35 @@ class Planner:
                 rationale=f"Check {url} for known vulnerabilities with nuclei templates for the configured severities.",
                 anchors=anchor,
             ))
-            if parse_qsl(urlparse(url).query, keep_blank_values=True):
+            params = parse_qsl(urlparse(url).query, keep_blank_values=True)
+            if not params:
+                continue
+            names = [n for n, _ in params[:5]]
+            for itype in self._injection_intents(names, form=False):
                 candidates.append(IntentCandidate(
-                    type="sqli_test", target=url, payload={"technique": "B"}, confidence="low",
-                    rationale=f"Test the query parameters of {url} for SQL injection with a bounded request profile.",
+                    type=itype, target=url, payload={}, confidence="low",
+                    rationale=f"Test the query parameter(s) {', '.join(names)} of {url} ({itype}).",
                     anchors=anchor,
                 ))
-                candidates.append(IntentCandidate(
-                    type="cmd_injection_test", target=url, payload={}, confidence="low",
-                    rationale=f"Test the query parameters of {url} for command injection with a bounded request profile.",
-                    anchors=anchor,
-                ))
-                candidates.append(IntentCandidate(
-                    type="xss_test", target=url, payload={}, confidence="low",
-                    rationale=f"Test the query parameters of {url} for reflected cross-site scripting.",
-                    anchors=anchor,
-                ))
-                candidates.append(IntentCandidate(
-                    type="ssti_test", target=url, payload={}, confidence="low",
-                    rationale=f"Test the query parameters of {url} for server-side template injection.",
-                    anchors=anchor,
-                ))
-                candidates.append(IntentCandidate(
-                    type="lfi_test", target=url, payload={}, confidence="low",
-                    rationale=f"Test the query parameters of {url} for local file inclusion.",
-                    anchors=anchor,
-                ))
-                candidates.append(IntentCandidate(
-                    type="ssrf_test", target=url, payload={}, confidence="low",
-                    rationale=f"Test the query parameters of {url} for server-side request forgery.",
-                    anchors=anchor,
-                ))
-        for form in assets.get("parameter", [])[:10]:
+        for form in assets.get("parameter", [])[:6]:
             url = form.value.get("url")
             data = self._form_body(form.value)
             if not url or not data:
                 continue
             anchor = [self._anchor(form)]
-            candidates.append(IntentCandidate(
-                type="sqli_test", target=url, payload={"data": data, "technique": "B"}, confidence="low",
-                rationale=f"Test the form fields of {url} for SQL injection with a bounded request profile.",
-                anchors=anchor,
-            ))
-            candidates.append(IntentCandidate(
-                type="cmd_injection_test", target=url, payload={"data": data}, confidence="low",
-                rationale=f"Test the form fields of {url} for command injection with a bounded request profile.",
-                anchors=anchor,
-            ))
-            candidates.append(IntentCandidate(
-                type="xss_test", target=url, payload={"data": data}, confidence="low",
-                rationale=f"Test the form fields of {url} for reflected cross-site scripting.",
-                anchors=anchor,
-            ))
-            candidates.append(IntentCandidate(
-                type="ssti_test", target=url, payload={"data": data}, confidence="low",
-                rationale=f"Test the form fields of {url} for server-side template injection.",
-                anchors=anchor,
-            ))
-            candidates.append(IntentCandidate(
-                type="nosqli_test", target=url,
-                payload={"data": data, "method": form.value.get("method", "POST")}, confidence="low",
-                rationale=f"Test the form fields of {url} for NoSQL injection with a bounded request profile.",
-                anchors=anchor,
-            ))
+            fields = [f.get("name", "") for f in form.value.get("fields", []) if f.get("name")]
+            method = form.value.get("method", "POST")
+            for itype in self._injection_intents(fields, form=True):
+                payload = {"data": data}
+                if itype == "sqli_test":
+                    payload["technique"] = "B"
+                elif itype == "nosqli_test":
+                    payload["method"] = method
+                candidates.append(IntentCandidate(
+                    type=itype, target=url, payload=payload, confidence="low",
+                    rationale=f"Test the form field(s) {', '.join(fields) or '?'} of {url} ({itype}).",
+                    anchors=anchor,
+                ))
         for asset in assets.get("endpoint", [])[:30]:
             url = asset.value.get("url") or ""
             value = asset.value
@@ -577,6 +572,25 @@ class Planner:
             return False
         return status in (200, 201, 204, 401, 403) and (
             not ctype or any(t in ctype for t in ("html", "text", "json", "xml", "javascript")))
+
+    @staticmethod
+    def _injection_intents(param_names: list[str], *, form: bool) -> list[str]:
+        """Route input names to the bounded set of injection intents worth running.
+
+        Names are tokenised on ``_-. `` so ``user_id`` matches ``user`` and ``id`` but ``username``
+        does not. Unknown names fall back to SQLi+XSS for GET and SQLi+NoSQLi for forms, the two most
+        universal classes, rather than the full six-class matrix.
+        """
+        allowed = _FORM_INTENTS if form else _QUERY_INTENTS
+        intents: list[str] = []
+        for name in param_names:
+            tokens = set(re.split(r"[ _.-]+", (name or "").lower()))
+            for hint, itype in _PARAM_HINTS:
+                if hint in tokens and itype in allowed and itype not in intents:
+                    intents.append(itype)
+        if not intents:
+            intents = ["sqli_test", "nosqli_test"] if form else ["sqli_test", "xss_test"]
+        return intents[:4]
 
     @staticmethod
     def _form_body(form: dict) -> str:

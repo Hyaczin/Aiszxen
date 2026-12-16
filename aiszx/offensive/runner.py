@@ -110,8 +110,11 @@ class OffensiveRunner:
             self.progress(f"task {task.id} is already {task.status}")
             return task
         self.store.recover_stale(task, max_attempts=self.config.budget.max_attempts)
+        # Reset the wall-clock budget for this run session. ``max_duration_seconds`` bounds one
+        # continuous execution, not the task's whole lifetime, so ``continue``/``resume`` start a
+        # fresh clock instead of inheriting whatever was left over from the previous session.
         self.store.update_task(task.id, status=RUNNING, owner_pid=self.owner.pid, owner_host=self.owner.host,
-                               ended_at=None, stop_requested=False, stop_reason=None, error=None)
+                               started_at=iso(), ended_at=None, stop_requested=False, stop_reason=None, error=None)
         try:
             self._loop(task.id)
         finally:

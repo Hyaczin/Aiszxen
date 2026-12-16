@@ -86,6 +86,7 @@ def execute(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         "lfi_test": lfi_test,
         "ssrf_test": ssrf_test,
         "nosqli_test": nosqli_test,
+        "idor_test": idor_test,
         "xxe_test": xxe_test,
         "jwt_test": jwt_test,
         "deserialization_test": deserialization_test,
@@ -1171,6 +1172,105 @@ def nosqli_test(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     outcome.summary = f"NoSQL auth bypass on {url} (parameter {username_field})"
     outcome.artifacts = {"vulnerable": True, "parameter": username_field}
     return outcome
+
+
+_IDOR_NAME_HINTS = ("id", "uid", "user", "account", "order", "invoice", "ref", "object", "item", "record")
+
+
+def idor_test(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    """Probe query parameters that look like object references for a missing authorisation check.
+
+    IDOR is a weak signal without an authenticated baseline: request the baseline object, then a
+    neighbouring object (id±1, 0, 1) and flag the parameter when a modified id returns HTTP 200
+    with materially different, non-error content.
+    """
+    url = intent.target
+    out = ctx.artifact_dir(intent)
+    params = parse_qsl(urlparse(url).query, keep_blank_values=True)
+    if not params:
+        return ToolOutcome(status="failed", summary=f"no query parameters on {url} for IDOR testing",
+                           error="idor_test needs a URL with a query string",
+                           limitations=["no IDOR test ran"])
+    host = urlparse(url).hostname or url
+    candidates: list[tuple[str, str]] = []
+    for name, value in params:
+        if any(h in name.lower() for h in _IDOR_NAME_HINTS) or value.strip().isdigit():
+            candidates.append((name, value))
+    target_param = intent.payload.get("parameter")
+    if target_param:
+        candidates = [(n, v) for n, v in candidates if n == target_param] or [
+            (target_param, dict(params).get(target_param, ""))]
+    if not candidates:
+        return ToolOutcome(status="ok", summary=f"no object-reference parameter on {url}",
+                           limitations=["no id-like query parameter found; this does not prove absence"])
+    base = out / "idor-base.body"
+    last = ctx.run(Command(label="idor_test", tool="curl",
+                           argv=["-sS", "-k", "--max-time", "20", "-o", str(base), url],
+                           targets=[host],
+                           timeout=ctx.app.config.offensive.timeouts.get("idor_test", 120)), out_dir=out)
+    if last.status in ("unavailable", "timeout", "cancelled", "scope"):
+        return last
+    if not last.succeeded:
+        return last
+    baseline = ctx.read_text(base, 512_000)
+    confirmed: list[dict] = []
+    for name, value in candidates[:5]:
+        original = value.strip()
+        if original.isdigit():
+            n = int(original)
+            probes = [str(n + 1), str(n - 1), "0", "1"]
+        else:
+            probes = [f"{original}1", "0", "1"]
+        for probe in probes:
+            if probe == original:
+                continue
+            body = out / f"idor-{name}-{probe}.body"
+            last = ctx.run(Command(label="idor_test", tool="curl",
+                                   argv=["-sS", "-k", "--max-time", "20", "-o", str(body),
+                                         _inject_param(url, name, probe)],
+                                   targets=[host],
+                                   timeout=ctx.app.config.offensive.timeouts.get("idor_test", 120)), out_dir=out)
+            if last.status in ("unavailable", "timeout", "cancelled", "scope"):
+                return last
+            if not last.succeeded:
+                continue
+            modified = ctx.read_text(body, 512_000)
+            if _idor_object_switch(baseline, modified):
+                confirmed.append({"parameter": name, "probe": probe})
+                break
+    if not confirmed:
+        last.status = "ok"
+        last.summary = f"no IDOR observed on {url} with the bounded probe set"
+        last.limitations.append("no IDOR observed; this does not prove absence")
+        last.artifacts = {"vulnerable": False, "parameters": [c[0] for c in candidates[:5]]}
+        return last
+    for item in confirmed:
+        value = {"type": "idor", "url": url, "parameter": item["parameter"], "severity": "medium",
+                 "evidence": (f"changing {item['parameter']} to {item['probe']!r} returned a different object "
+                              f"(HTTP 200), suggesting no per-object authorisation check")}
+        last.assets.append(AssetCandidate("vulnerability", f"idor:{url}:{item['parameter']}", value))
+        last.facts.append(IntentFact("idor.confirmed", value, "idor_test"))
+    last.status = "ok"
+    last.summary = f"IDOR on {url}: {len(confirmed)} parameter(s) returned a different object"
+    last.artifacts = {"vulnerable": True, "parameters": [c["parameter"] for c in confirmed]}
+    return last
+
+
+def _idor_object_switch(baseline: str, modified: str) -> bool:
+    """True when a modified object id returns a materially different, non-error object."""
+    b = re.sub(r"\s+", " ", baseline).strip()
+    m = re.sub(r"\s+", " ", modified).strip()
+    if not b or not m:
+        return False
+    lowered = m.lower()
+    if any(marker in lowered for marker in
+           ("not found", "no such", "does not exist", "invalid", "error", "exception",
+            "unauthoriz", "forbidden", "denied")):
+        return False
+    if abs(len(b) - len(m)) < 50:
+        if sum(1 for x, y in zip(b, m) if x != y) < 200:
+            return False
+    return True
 
 
 def _username_field(fields: list[tuple[str, str]]) -> str | None:
