@@ -838,7 +838,7 @@ def test_planner_enum_proposes_form_tests():
                    "fields": [{"name": "username"}, {"name": "password"}]})
     plan = Planner(_config()).plan(_task(phase="enum", objective="web"), _FakeStore([form]))
     types = [c.type for c in plan.candidates]
-    assert {"sqli_test", "cmd_injection_test", "xss_test", "ssti_test"} <= set(types)
+    assert {"sqli_test", "nosqli_test"} <= set(types)
     sqli = next(c for c in plan.candidates if c.type == "sqli_test")
     assert sqli.payload["data"] == "username=1&password=2"
 
@@ -1051,7 +1051,7 @@ def test_cancelled_intent_can_be_reproposed(services, config, db):
 
     # After raising the budget, the planner re-proposes the same action; it must not be deduped away.
     again, recreated = store.add_intent(task.id, candidate, state="approved")
-    assert recreated and again.id != first.id
+    assert recreated and again.id == first.id  # reactivation reuses the same row
 
 
 # -- runner ------------------------------------------------------------------

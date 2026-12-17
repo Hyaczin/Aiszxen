@@ -211,7 +211,7 @@ class IntentValidator:
         check = urlparse(target).hostname if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
                                                              "cmd_injection_test", "xss_test", "ssti_test", "lfi_test",
                                                              "ssrf_test", "nosqli_test", "xxe_test", "upload_test",
-                                                             "jwt_test", "deserialization_test", "rce_command",
+                                                             "jwt_test", "deserialization_test", "idor_test", "rce_command",
                                                              "post_recon", "local_privesc_check", "authenticated_scan",
                                                              "mattermost_harvest") else target
         if check is None:
