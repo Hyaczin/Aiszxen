@@ -38,6 +38,7 @@ PRODUCES = {
     "credential_validation": ["credential"],
     "bruteforce": ["credential"],
     "authenticated_scan": ["endpoint"],
+    "web_login": ["session", "credential"],
     "exploit_check": ["fact"],
     "exploit_run": ["session"],
     "kerberoast": ["hash"],

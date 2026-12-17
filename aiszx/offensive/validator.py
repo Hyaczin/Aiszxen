@@ -124,7 +124,7 @@ class IntentValidator:
                            "cmd_injection_test", "xss_test", "ssti_test", "lfi_test", "ssrf_test",
                            "nosqli_test", "xxe_test", "upload_test", "jwt_test", "deserialization_test",
                            "idor_test", "rce_command", "post_recon", "local_privesc_check",
-                           "authenticated_scan", "mattermost_harvest"):
+                           "authenticated_scan", "web_login", "mattermost_harvest"):
             return self._url(raw)
         if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec",
                            "kerberoast", "pass_the_hash", "dcsync", "gmsa_read", "laps_read",
@@ -212,7 +212,7 @@ class IntentValidator:
                                                              "cmd_injection_test", "xss_test", "ssti_test", "lfi_test",
                                                              "ssrf_test", "nosqli_test", "xxe_test", "upload_test",
                                                              "jwt_test", "deserialization_test", "idor_test", "rce_command",
-                                                             "post_recon", "local_privesc_check", "authenticated_scan",
+                                                             "post_recon", "local_privesc_check", "authenticated_scan", "web_login",
                                                              "mattermost_harvest") else target
         if check is None:
             raise IntentRejected("could not determine target host")
@@ -277,6 +277,15 @@ class IntentValidator:
             if not isinstance(password, str) or not password or CONTROL.search(password):
                 raise IntentRejected("authenticated_scan password is invalid")
             return {"protocol": "http", "username": username, "password": password}
+        if intent_type == "web_login":
+            self._keys(payload, {"username", "password"})
+            username = payload.get("username")
+            if not isinstance(username, str) or not SAFE_USER.fullmatch(username):
+                raise IntentRejected("web_login username is invalid")
+            password = payload.get("password")
+            if not isinstance(password, str) or not (1 <= len(password) <= 256) or CONTROL.search(password):
+                raise IntentRejected("web_login password must be 1-256 characters without control characters")
+            return {"username": username, "password": password}
         if intent_type == "vuln_scan":
             self._keys(payload, {"severities"})
             severities = payload.get("severities", list(self.config.nuclei_severities))

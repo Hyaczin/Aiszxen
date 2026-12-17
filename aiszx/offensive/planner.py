@@ -98,7 +98,7 @@ class Planner:
                            "upload_test",
                            "hash_crack", "mattermost_harvest", "exploit_check", "rce_command",
                            "post_recon", "local_privesc_check", "reverse_shell", "post_session",
-                           "local_exploit", "authenticated_scan")]
+                           "local_exploit", "authenticated_scan", "web_login")]
         if self._llm.enabled:
             try:
                 from aiszx.offensive.context import summarize
@@ -543,13 +543,22 @@ class Planner:
                     url = wall.value.get("url")
                     if not url or wall.value.get("service") != "http":
                         continue
-                    candidates.append(IntentCandidate(
-                        type="authenticated_scan", target=url,
-                        payload={"protocol": "http", "username": cred["username"], "password": cred["password"]},
-                        confidence="medium",
-                        rationale=f"Re-scan {url} with the supplied HTTP credential {cred['username']}.",
-                        anchors=[self._anchor(wall)],
-                    ))
+                    if wall.value.get("login_form"):
+                        candidates.append(IntentCandidate(
+                            type="web_login", target=url,
+                            payload={"username": cred["username"], "password": cred["password"]},
+                            confidence="medium",
+                            rationale=f"Log into the web form at {url} as {cred['username']} to obtain an authenticated session.",
+                            anchors=[self._anchor(wall)],
+                        ))
+                    else:
+                        candidates.append(IntentCandidate(
+                            type="authenticated_scan", target=url,
+                            payload={"protocol": "http", "username": cred["username"], "password": cred["password"]},
+                            confidence="medium",
+                            rationale=f"Re-scan {url} with the supplied HTTP credential {cred['username']}.",
+                            anchors=[self._anchor(wall)],
+                        ))
             else:
                 candidates.append(IntentCandidate(
                     type="credential_validation", target=host,

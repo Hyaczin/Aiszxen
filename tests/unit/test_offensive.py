@@ -884,6 +884,39 @@ def test_planner_proposes_authenticated_scan_with_credentials():
     assert scan.target == "http://x/admin" and scan.payload["username"] == "admin"
 
 
+def test_planner_proposes_web_login_for_login_form():
+    wall = _asset("auth_required", "auth:http:http://x/login",
+                  {"service": "http", "url": "http://x/login", "reason": "login form", "login_form": True})
+    cred = {"protocol": "http", "username": "admin", "password": "secret"}
+    plan = Planner(_config()).plan(_task(phase="enum", objective="web"), _FakeStore([wall], [cred]))
+    login = next(c for c in plan.candidates if c.type == "web_login")
+    assert login.target == "http://x/login" and login.payload == {"username": "admin", "password": "secret"}
+
+
+def test_validator_accepts_web_login():
+    v = _validator()
+    ok = v.validate(IntentCandidate(type="web_login", target="http://app.lab.local/login",
+                                    payload={"username": "admin", "password": "secret"}, rationale="x"), mode="auto")
+    assert ok.risk == "active_noisy" and ok.payload == {"username": "admin", "password": "secret"}
+
+
+def test_login_form_extraction_and_post_body():
+    from aiszx.offensive.tools.adapters import _login_form, _form_post_body, _cookie_value
+    body = ('<form action="/login.php" method="post">'
+            '<input type="text" name="username">'
+            '<input type="password" name="password">'
+            '<input type="submit" value="Login" name="Login">'
+            '<input type="hidden" name="user_token" value="abc123">'
+            '</form>')
+    form = _login_form(body, "http://x/")
+    assert form is not None and form["action"] == "http://x/login.php"
+    assert form["hidden"] == {"user_token": "abc123"}
+    data = _form_post_body(form, "admin", "secret")
+    assert "username=admin" in data and "password=secret" in data and "user_token=abc123" in data
+    assert _cookie_value("PHPSESSID=abcd; path=/") == "PHPSESSID=abcd"
+    assert _cookie_value(None) is None
+
+
 def test_store_credential_lifecycle(services, config, db):
     services["scope"].add(services["default"], "10.10.10.0/24")
     target = services["targets"].add("default", "10.10.10.5").target

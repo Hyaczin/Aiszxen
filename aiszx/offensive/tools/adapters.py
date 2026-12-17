@@ -102,6 +102,7 @@ def execute(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         "credential_validation": credential_validation,
         "bruteforce": bruteforce,
         "authenticated_scan": authenticated_scan,
+        "web_login": web_login,
         "lateral_exec": lateral_exec,
         "kerberoast": kerberoast,
         "ad_recon": ad_recon,
@@ -174,6 +175,11 @@ def http_probe(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     base_host = urlparse(effective or url).hostname
     for form in _extract_forms(body_text, effective or url)[:10]:
         result.assets.append(AssetCandidate("parameter", f"form:{form['url']}:{form['method'].lower()}", form))
+        names = {f["name"].lower() for f in form["fields"]}
+        if any(n in names for n in _USERNAME_FIELDS) and any(n in names for n in _PASSWORD_FIELDS):
+            result.assets.append(AssetCandidate("auth_required", f"auth:http:{form['url']}",
+                                                {"service": "http", "url": form["url"],
+                                                 "reason": "login form", "login_form": True}))
     for link in _extract_links(body_text, effective or url)[:20]:
         if urlparse(link).hostname != base_host:
             continue  # stay on the checked host
@@ -599,6 +605,9 @@ def sqli_test(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     technique = intent.payload.get("technique") or "B"
     argv = ["-u", url, "--batch", "--smart", "--level=1", "--risk=1", "--threads=1",
             "--timeout=10", "--retries=1", f"--technique={technique}", "--output-dir", str(out / "sqlmap")]
+    cookie = _cookie(ctx, host)
+    if cookie:
+        argv += ["--cookie", cookie]
     if data:
         argv += ["--data", data]
     cmd = Command(label="sqli_test", tool="sqlmap", argv=argv,
@@ -1831,6 +1840,9 @@ def cmd_injection_test(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     url = intent.target
     out = ctx.artifact_dir(intent)
     argv = ["--url", url, "--batch", "--level=1", "--threads=1", "--output-dir", str(out / "commix")]
+    cookie = _cookie(ctx, urlparse(url).hostname)
+    if cookie:
+        argv += ["--cookie", cookie]
     if intent.payload.get("data"):
         argv += ["--data", intent.payload["data"]]
     cmd = Command(label="cmd_injection_test", tool="commix", argv=argv,
@@ -2078,6 +2090,127 @@ def authenticated_scan(intent: Intent, ctx: ToolContext) -> ToolOutcome:
                                    "authenticated_scan"))
     result.artifacts = {"count": len(found), "results": results.name}
     result.sensitive = True
+    return result
+
+
+_HIDDEN_INPUT_RE = re.compile(r"(?is)<input\b[^>]*\btype\s*=\s*[\"']hidden[\"'][^>]*>")
+
+
+def _login_form(body: str, base_url: str) -> dict | None:
+    for m in _FORM_RE.finditer(body):
+        block = m.group(0)
+        action = _ACTION_RE.search(block)
+        method = _METHOD_RE.search(block)
+        names = [nm.group(1) for nm in _INPUT_RE.finditer(block)]
+        lower = {n.lower() for n in names}
+        if not ((lower & set(_USERNAME_FIELDS)) and (lower & set(_PASSWORD_FIELDS))):
+            continue
+        action_url = urljoin(base_url, action.group(1).strip()) if action and action.group(1).strip() else base_url
+        hidden = {}
+        for hm in _HIDDEN_INPUT_RE.finditer(block):
+            tag = hm.group(0)
+            nm = re.search(r"(?is)\bname\s*=\s*[\"']([^\"']+)[\"']", tag)
+            val = re.search(r"(?is)\bvalue\s*=\s*[\"']([^\"']*)[\"']", tag)
+            if nm:
+                hidden[nm.group(1)] = val.group(1) if val else ""
+        return {"action": action_url, "method": (method.group(1) if method else "get").upper(),
+                "fields": names, "hidden": hidden}
+    return None
+
+
+def _form_post_body(form: dict, username: str, password: str) -> str:
+    pairs = []
+    for name in form["fields"]:
+        low = name.lower()
+        if low in _USERNAME_FIELDS:
+            pairs.append((name, username))
+        elif low in _PASSWORD_FIELDS:
+            pairs.append((name, password))
+        else:
+            pairs.append((name, name))
+    for name, value in form["hidden"].items():
+        pairs.append((name, value))
+    return urlencode(pairs)
+
+
+def _cookie_value(set_cookie: str | None) -> str | None:
+    if not set_cookie:
+        return None
+    return set_cookie.splitlines()[0].split(";", 1)[0].strip() or None
+
+
+def _login_success(status, location, body, base_url) -> bool:
+    lowered = body.lower()
+    if any(marker in lowered for marker in ("login failed", "incorrect", "invalid credentials", "wrong password")):
+        return False
+    if status and 300 <= status < 400:
+        loc = (location or "").lower()
+        return "login" not in loc and "signin" not in loc
+    if status == 200:
+        return _login_form(body, base_url) is None
+    return False
+
+
+def web_login(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    url = intent.target
+    username = intent.payload.get("username")
+    password = intent.payload.get("password")
+    out = ctx.artifact_dir(intent)
+    host = urlparse(url).hostname or url
+    cookie = _cookie(ctx, host)
+    page_headers = out / "login-page.headers"
+    page_body = out / "login-page.body"
+    argv = ["-sS", "-k", "--max-time", "20", "-D", str(page_headers), "-o", str(page_body), "-w", "%{http_code}"]
+    if cookie:
+        argv += ["-H", f"Cookie: {cookie}"]
+    argv += [url]
+    first = ctx.run(Command(label="web_login", tool="curl", argv=argv, targets=[host],
+                            timeout=ctx.app.config.offensive.timeouts.get("web_login", 60)), out_dir=out)
+    if first.status in ("unavailable", "timeout", "cancelled", "scope"):
+        return first
+    if not first.succeeded:
+        return first
+    body_text = ctx.read_text(page_body, 512_000)
+    headers = ctx.read_text(page_headers, 256_000)
+    session_cookie = _cookie_value(_header(headers, "set-cookie")) or cookie
+    form = _login_form(body_text, url)
+    if form is None:
+        return ToolOutcome(status="failed", summary=f"no login form on {url}",
+                           error="web_login needs a page with a username+password form",
+                           limitations=["no web login ran"])
+    post_data = _form_post_body(form, username, password)
+    post_headers = out / "login-post.headers"
+    post_body = out / "login-post.body"
+    argv = ["-sS", "-k", "--max-time", "20", "-X", "POST", "-d", post_data,
+            "-D", str(post_headers), "-o", str(post_body), "-w", "%{http_code}"]
+    if session_cookie:
+        argv += ["-H", f"Cookie: {session_cookie}"]
+    argv += [form["action"]]
+    result = ctx.run(Command(label="web_login", tool="curl", argv=argv, targets=[host], redact=[password],
+                             timeout=ctx.app.config.offensive.timeouts.get("web_login", 60)), out_dir=out)
+    if result.status in ("unavailable", "timeout", "cancelled", "scope"):
+        return result
+    if not result.succeeded:
+        return result
+    status = _int(ctx.read_text(result.stdout_path, 4096).strip())
+    post_headers_text = ctx.read_text(post_headers, 256_000)
+    post_body_text = ctx.read_text(post_body, 512_000)
+    location = _header(post_headers_text, "location")
+    success = _login_success(status, location, post_body_text, url)
+    cookie_value = _cookie_value(_header(post_headers_text, "set-cookie")) or session_cookie
+    if success and cookie_value:
+        result.assets.append(AssetCandidate("session", f"session:http:{host}",
+                                            {"host": host, "url": url, "cookie": cookie_value, "via": "web_login"},
+                                            sensitive=True))
+    result.assets.append(AssetCandidate("credential", f"credential:http:{host}:{username}",
+                                        {"username": username, "password": password, "host": host,
+                                         "protocol": "http", "valid": success}, sensitive=True))
+    result.facts.append(IntentFact("web.login", {"success": success, "username": username}, "web_login"))
+    result.summary = f"web login as {username} on {host}: " + ("authenticated" if success else "failed")
+    result.artifacts = {"logged_in": success}
+    result.sensitive = True
+    if not success:
+        result.limitations.append("login failed; the credential may be wrong or a CSRF token blocked the attempt")
     return result
 
 

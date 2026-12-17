@@ -104,6 +104,7 @@ offensive:
     - rpc_enum
     - bruteforce
     - authenticated_scan
+    - web_login
     - ad_recon
     - gmsa_read
     - laps_read
@@ -152,6 +153,7 @@ offensive:
     lateral_exec: 180
     persistence: 60
     authenticated_scan: 600
+    web_login: 60
     ad_recon: 180
     gmsa_read: 180
     laps_read: 180

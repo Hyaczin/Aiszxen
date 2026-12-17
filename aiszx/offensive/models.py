@@ -178,6 +178,8 @@ INTENT_TYPES: dict[str, IntentTypeSpec] = {
                        enabled_setting="allow_bruteforce"),
         IntentTypeSpec("authenticated_scan", "enum", "active_noisy", "gobuster",
                        "Re-run content discovery against an authenticated web surface with supplied HTTP basic-auth credentials."),
+IntentTypeSpec("web_login", "enum", "active_noisy", "curl",
+"Log into a web login form with supplied credentials and capture the session cookie."),
         IntentTypeSpec("lateral_exec", "post", "intrusive", "nxc",
                        "Execute an allow-listed read-only command with validated credentials.",
                        enabled_setting="allow_post_exploitation"),
