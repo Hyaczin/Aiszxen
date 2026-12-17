@@ -1268,7 +1268,7 @@ def _idor_object_switch(baseline: str, modified: str) -> bool:
             "unauthoriz", "forbidden", "denied")):
         return False
     if abs(len(b) - len(m)) < 50:
-        if sum(1 for x, y in zip(b, m) if x != y) < 200:
+        if sum(1 for x, y in zip(b, m, strict=False) if x != y) < 200:
             return False
     return True
 
