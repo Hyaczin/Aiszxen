@@ -11,6 +11,10 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+# Make the project root importable when this script is run from its subdirectory (as pentest.py does
+# at the root). parents[2] = <repo>/contrib/mitmproxy-record -> contrib -> <repo>.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 from aiszx.app import AppContext
 from aiszx.offensive.store import OffensiveStore
 from aiszx.offensive.traffic import import_traffic_records, parse_traffic_lines
