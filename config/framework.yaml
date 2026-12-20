@@ -56,6 +56,7 @@ offensive:
     enabled: false                  # ephemeral container + recording proxy for novel actions
     image: aiszx/sandbox:kali       # container image for the sandboxed runtime
     proxy: null                     # recording MITM proxy address (e.g. http://127.0.0.1:8080)
+    network: none                   # none | bridge | host (how the container reaches the proxy/target)
   allowed_intent_types:
     - http_probe
     - content_discovery

@@ -90,7 +90,7 @@ def _config(**overrides) -> OffensiveConfig:
         allowed_intent_types=tuple(INTENT_TYPES),
         blocked_intent_types=("persistence",),
         allow_custom_commands=False,
-        sandbox=OffensiveSandboxConfig(False, "aiszx/sandbox:kali", None),
+        sandbox=OffensiveSandboxConfig(False, "aiszx/sandbox:kali", None, "none"),
         approval_assisted="all",
         approval_semi_auto_risks=("intrusive", "destructive"),
         approval_auto_risks=(),
@@ -136,7 +136,7 @@ def test_custom_command_is_rejected_when_disabled_by_default():
 
 def test_custom_command_requires_sandbox():
     cfg = _config(allow_custom_commands=True,
-                  sandbox=OffensiveSandboxConfig(False, "aiszx/sandbox:kali", None))
+                  sandbox=OffensiveSandboxConfig(False, "aiszx/sandbox:kali", None, "none"))
     v = _validator(cfg)
     candidate = IntentCandidate(type="custom_command", target="10.10.10.5",
                                 payload={"argv": ["id"]}, rationale="whoami")
@@ -147,7 +147,7 @@ def test_custom_command_requires_sandbox():
 
 def test_custom_command_accepted_with_sandbox_and_approval():
     cfg = _config(allow_custom_commands=True,
-                  sandbox=OffensiveSandboxConfig(True, "aiszx/sandbox:kali", None))
+                  sandbox=OffensiveSandboxConfig(True, "aiszx/sandbox:kali", None, "none"))
     v = _validator(cfg)
     candidate = IntentCandidate(type="custom_command", target="10.10.10.5",
                                 payload={"argv": ["id", "-u"], "explanation": "confirm identity"},
@@ -160,7 +160,7 @@ def test_custom_command_accepted_with_sandbox_and_approval():
 
 def test_custom_command_rejects_shell_metacharacters():
     cfg = _config(allow_custom_commands=True,
-                  sandbox=OffensiveSandboxConfig(True, "aiszx/sandbox:kali", None))
+                  sandbox=OffensiveSandboxConfig(True, "aiszx/sandbox:kali", None, "none"))
     v = _validator(cfg)
     for argv in (["id; rm -rf /"], ["cat /etc/passwd | grep root"], ["$(whoami)"], ["a b"]):
         candidate = IntentCandidate(type="custom_command", target="10.10.10.5",
@@ -177,7 +177,7 @@ def test_custom_command_is_registered_intrusive_and_sandbox_gated():
 
 def test_custom_poc_requires_sandbox():
     cfg = _config(allow_custom_commands=True,
-                  sandbox=OffensiveSandboxConfig(False, "aiszx/sandbox:kali", None))
+                  sandbox=OffensiveSandboxConfig(False, "aiszx/sandbox:kali", None, "none"))
     v = _validator(cfg)
     candidate = IntentCandidate(type="custom_poc", target="10.10.10.5",
                                 payload={"argv": ["id"]}, rationale="r")
@@ -218,6 +218,33 @@ def test_store_record_reverification_and_traffic(services, config, db):
     assert tid
     trow = db.query_one("SELECT req_hash, resp_hash FROM offensive_traffic WHERE id = ?", (tid,))
     assert (trow["req_hash"], trow["resp_hash"]) == ("aa", "bb")
+
+
+def test_import_traffic_records(services, config, db):
+    import json
+
+    from aiszx.offensive.traffic import import_traffic_records, parse_traffic_lines
+
+    services["scope"].add(services["default"], "10.10.10.0/24")
+    target = services["targets"].add("default", "10.10.10.5").target
+    store = OffensiveStore(db, config.data_dir)
+    task = store.create_task(engagement_id=services["default"].id, target_id=target.id,
+                             target_name=target.canonical, goal="g", objective="web", mode="assisted",
+                             phase="recon", run_id="run2", run_dir="run2", pinned_address=None,
+                             budget={}, owner_pid=None, owner_host=None)
+
+    lines = (
+        json.dumps({"task_id": task.id, "method": "GET", "url": "http://x/", "host": "x",
+                    "req_hash": "aa", "resp_hash": "bb"})
+        + "\n"
+        + json.dumps({"req_hash": "aa", "resp_hash": "bb"})  # no task_id -> skipped
+        + "\n"
+    )
+    records = parse_traffic_lines(lines)
+    assert len(records) == 2
+    assert import_traffic_records(store, records) == 1
+    rows = db.query("SELECT req_hash, resp_hash FROM offensive_traffic")
+    assert [(r["req_hash"], r["resp_hash"]) for r in rows] == [("aa", "bb")]
 
 
 def test_validator_rejects_cloud_metadata_host():

@@ -149,12 +149,46 @@ def test_docker_run_argv_is_network_restricted_and_readonly():
     assert argv[-2:] == ["aiszx/sandbox:kali", "id"]
 
 
-def test_docker_run_argv_adds_proxy_egress():
+def test_docker_run_argv_host_network_keeps_localhost_proxy():
     argv = docker_run_argv(image="k", argv=["id"], proxy="http://127.0.0.1:8080",
-                           scope_host="h", evidence_dir="/e")
+                           scope_host="h", evidence_dir="/e", network="host")
+    assert "--network" in argv and "host" in argv
     assert "HTTP_PROXY=http://127.0.0.1:8080" in argv
     assert "HTTPS_PROXY=http://127.0.0.1:8080" in argv
     assert "ALL_PROXY=http://127.0.0.1:8080" in argv
+
+
+def test_docker_run_argv_bridge_translates_localhost_proxy():
+    argv = docker_run_argv(image="k", argv=["id"], proxy="http://127.0.0.1:8080",
+                           scope_host="h", evidence_dir="/e", network="bridge")
+    assert "--network" in argv and "bridge" in argv
+    assert "--add-host" in argv and "host.docker.internal:host-gateway" in argv
+    assert "HTTP_PROXY=http://host.docker.internal:8080" in argv
+    assert "HTTPS_PROXY=http://host.docker.internal:8080" in argv
+
+
+def test_docker_run_argv_none_drops_proxy():
+    argv = docker_run_argv(image="k", argv=["id"], proxy="http://127.0.0.1:8080",
+                           scope_host="h", evidence_dir="/e", network="none")
+    assert "HTTP_PROXY" not in " ".join(argv)
+
+
+def test_docker_run_argv_rejects_unknown_network():
+    import pytest
+
+    with pytest.raises(ValueError):
+        docker_run_argv(image="k", argv=["id"], proxy=None, scope_host="h",
+                        evidence_dir="/e", network="bogus")
+
+
+def test_parse_traffic_lines():
+    from aiszx.offensive.traffic import parse_traffic_lines
+
+    text = '{"task_id": "OT-1", "req_hash": "aa", "resp_hash": "bb"}\nnot json\n{"a": 1}\n'
+    records = parse_traffic_lines(text)
+    assert len(records) == 2
+    assert records[0]["task_id"] == "OT-1"
+    assert records[1] == {"a": 1}
 
 
 def test_custom_command_adapter_dispatches_through_sandbox(tmp_path):
@@ -164,7 +198,7 @@ def test_custom_command_adapter_dispatches_through_sandbox(tmp_path):
     captured: dict[str, object] = {}
     ctx = SimpleNamespace(
         app=SimpleNamespace(config=SimpleNamespace(offensive=SimpleNamespace(
-            sandbox=SimpleNamespace(enabled=True, image="aiszx/sandbox:kali", proxy=None),
+            sandbox=SimpleNamespace(enabled=True, image="aiszx/sandbox:kali", proxy=None, network="none"),
             timeouts={},
         ))),
         artifact_dir=lambda intent: tmp_path,

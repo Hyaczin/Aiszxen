@@ -14,6 +14,8 @@ novel intent from ever running.
 
 from __future__ import annotations
 
+import re
+
 #: Intent types whose argv is supplied by the LLM/operator rather than a fixed catalogue shape.
 NOVEL_INTENT_TYPES = ("custom_command", "custom_poc")
 
@@ -39,27 +41,57 @@ class SandboxPolicy:
         return True
 
 
+_NETWORK_FLAGS = {
+    "none": ["--network", "none"],
+    "host": ["--network", "host"],
+    "bridge": ["--network", "bridge", "--add-host", "host.docker.internal:host-gateway"],
+}
+
+_LOCAL_PROXY = re.compile(r"^(https?)://(?:127\.0\.0\.1|localhost)(:\d+)?(?:/.*)?$")
+
+
+def _proxy_target(proxy: str | None, network: str) -> str | None:
+    """The proxy URL as seen from inside the container for the given network mode.
+
+    ``none``: no network, so no proxy is advertised. ``bridge``: ``localhost``/``127.0.0.1`` refers
+    to the container itself, so the host's proxy is reached via ``host.docker.internal`` (the
+    ``--add-host`` entry). ``host``: the container shares the host network, so ``localhost`` works
+    unchanged.
+    """
+    if not proxy:
+        return None
+    if network == "none":
+        return None
+    if network == "bridge":
+        m = _LOCAL_PROXY.fullmatch(proxy)
+        if m:
+            return f"{m.group(1)}://host.docker.internal{m.group(2) or ''}"
+    return proxy
+
+
 def docker_run_argv(*, image: str, argv: list[str], proxy: str | None,
-                    scope_host: str, evidence_dir: str) -> list[str]:
+                    scope_host: str, evidence_dir: str, network: str = "none") -> list[str]:
     """Build the ``docker run`` argv for an ephemeral, network-restricted, read-only sandbox.
 
-    The container has no network of its own (``--network none``), a read-only root, every capability
-    dropped, a scratch ``/tmp``, the evidence directory mounted read-only, and the in-scope host
-    exported via ``SCOPE_HOST``. When a recording proxy is configured, egress is pointed at it so
-    traffic can be captured and bound to the intent. This is the deterministic shape the sandbox
-    runner executes; the container is destroyed (``--rm``) after the run.
+    ``network`` is one of ``none`` (no network; default), ``bridge`` (egress via the recording proxy
+    at ``host.docker.internal``) or ``host`` (shares the host network). The container has a read-only
+    root, every capability dropped, a scratch ``/tmp``, the evidence directory mounted read-only and
+    the in-scope host exported via ``SCOPE_HOST``. It is destroyed (``--rm``) after the run.
     """
+    if network not in _NETWORK_FLAGS:
+        raise ValueError(f"network must be one of {sorted(_NETWORK_FLAGS)}; got {network!r}")
     args = [
         "run", "--rm",
-        "--network", "none",
+        *_NETWORK_FLAGS[network],
         "--read-only",
         "--cap-drop", "ALL",
         "--tmpfs", "/tmp:size=512m",
         "-v", f"{evidence_dir}:/evidence:ro",
         "-e", f"SCOPE_HOST={scope_host}",
     ]
-    if proxy:
-        args += ["-e", f"HTTP_PROXY={proxy}", "-e", f"HTTPS_PROXY={proxy}", "-e", f"ALL_PROXY={proxy}"]
+    target = _proxy_target(proxy, network)
+    if target:
+        args += ["-e", f"HTTP_PROXY={target}", "-e", f"HTTPS_PROXY={target}", "-e", f"ALL_PROXY={target}"]
     args.append(image)
     args.extend(argv)
     return args

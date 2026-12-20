@@ -108,6 +108,7 @@ FRAMEWORK_SCHEMA: dict[str, Any] = {
             "enabled": bool,
             "image": str,
             "proxy": Optional(str),
+            "network": str,
         },
         "approvals": {
             "assisted": Choice("all", "none"),
@@ -292,6 +293,7 @@ class OffensiveSandboxConfig:
     enabled: bool
     image: str
     proxy: str | None
+    network: str
 
 
 @dataclass(frozen=True)
@@ -430,6 +432,8 @@ def _build(merged: dict[str, Any], *, data_dir: Path, user_config_dir: Path, sou
             raise ConfigError(f"offensive.approvals.{name}: unknown risk(s): {', '.join(sorted(unknown))}")
     if off["llm"]["approval_risk_ceiling"] not in ("passive", "active_safe", "active_noisy"):
         raise ConfigError("offensive.llm.approval_risk_ceiling must be passive, active_safe or active_noisy")
+    if off["sandbox"]["network"] not in ("none", "bridge", "host"):
+        raise ConfigError("offensive.sandbox.network must be none, bridge or host")
     if off["allowed_intent_types"] and set(off["blocked_intent_types"]) - set(off["allowed_intent_types"]):
         raise ConfigError("offensive.blocked_intent_types must also appear in allowed_intent_types")
     if off["allow_bruteforce"] and not off["bruteforce_wordlist"]:

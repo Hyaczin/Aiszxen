@@ -144,7 +144,7 @@ def custom_command(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     argv = intent.payload.get("argv") or []
     docker_argv = docker_run_argv(
         image=sandbox.image, argv=argv, proxy=sandbox.proxy,
-        scope_host=host, evidence_dir=str(out),
+        scope_host=host, evidence_dir=str(out), network=sandbox.network,
     )
     cmd = Command(label=intent.type, tool="docker", argv=docker_argv, targets=[host],
                   timeout=ctx.app.config.offensive.timeouts.get(intent.type, 120))
