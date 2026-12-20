@@ -91,7 +91,10 @@ def docker_run_argv(*, image: str, argv: list[str], proxy: str | None,
     ]
     target = _proxy_target(proxy, network)
     if target:
-        args += ["-e", f"HTTP_PROXY={target}", "-e", f"HTTPS_PROXY={target}", "-e", f"ALL_PROXY={target}"]
+        # Emit both upper- and lower-case: some clients (busybox wget, some scripts) only honour the
+        # lower-case form, while others (curl, many SDKs) read upper-case.
+        for name in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+            args += ["-e", f"{name}={target}"]
     args.append(image)
     args.extend(argv)
     return args

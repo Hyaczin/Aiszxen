@@ -165,6 +165,10 @@ def test_docker_run_argv_bridge_translates_localhost_proxy():
     assert "--add-host" in argv and "host.docker.internal:host-gateway" in argv
     assert "HTTP_PROXY=http://host.docker.internal:8080" in argv
     assert "HTTPS_PROXY=http://host.docker.internal:8080" in argv
+    # lower-case forms for clients that only read those (busybox wget, some scripts)
+    assert "http_proxy=http://host.docker.internal:8080" in argv
+    assert "https_proxy=http://host.docker.internal:8080" in argv
+    assert "all_proxy=http://host.docker.internal:8080" in argv
 
 
 def test_docker_run_argv_none_drops_proxy():
