@@ -63,6 +63,16 @@ def register(sub: argparse._SubParsersAction, common: argparse.ArgumentParser) -
     ls.add_argument("--json", action="store_true")
     ls.set_defaults(handler=cmd_list)
 
+    pr = osub.add_parser("propose", parents=[common], help="manually propose a single intent")
+    pr.add_argument("task")
+    pr.add_argument("--type", required=True, help="intent type (e.g. custom_command, custom_poc)")
+    pr.add_argument("--target", required=True, help="host, host:port or URL (validated against scope)")
+    pr.add_argument("--rationale", required=True, help="why this action is proposed")
+    pr.add_argument("--argv", nargs="*", default=[], help="argv tokens (custom_command/custom_poc)")
+    pr.add_argument("--explanation", default="", help="explanation for custom_command/custom_poc")
+    pr.add_argument("--confidence", choices=("low", "medium", "high"), default="low")
+    pr.set_defaults(handler=cmd_propose)
+
 
 def _approver(ctx: AppContext):
     def human(intent) -> bool:
@@ -141,6 +151,21 @@ def cmd_list(ctx: AppContext, args: argparse.Namespace) -> int:
         return 0
     rows = [(t.id, t.target_name, t.objective, t.mode, t.phase, t.status, t.created_at) for t in tasks]
     print(table(rows, ("TASK", "TARGET", "OBJECTIVE", "MODE", "PHASE", "STATUS", "CREATED")))
+    return 0
+
+
+def cmd_propose(ctx: AppContext, args: argparse.Namespace) -> int:
+    from aiszx.offensive.models import PENDING_APPROVAL, IntentCandidate
+
+    payload = {"argv": list(args.argv), "explanation": args.explanation} if args.argv else {}
+    candidate = IntentCandidate(type=args.type, target=args.target, payload=payload,
+                                rationale=args.rationale, confidence=args.confidence, source="manual")
+    runner = OffensiveRunner(ctx, progress=print)
+    intent = runner.propose_intent(args.task, candidate)
+    print(f"proposed {intent.id} ({intent.type} {intent.target}) — state: {intent.state}")
+    if intent.state == PENDING_APPROVAL:
+        print(f"approve: python3 pentest.py offensive approve {args.task} {intent.id}")
+        print(f"then:    python3 pentest.py offensive continue {args.task}")
     return 0
 
 

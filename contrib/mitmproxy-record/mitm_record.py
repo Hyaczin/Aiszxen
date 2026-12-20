@@ -30,6 +30,12 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _request_bytes(req) -> bytes:
+    """A canonical byte representation of the request (start line + headers + body)."""
+    head = f"{req.method} {req.pretty_url}\n{req.headers}".encode("utf-8", "replace")
+    return head + b"\n\n" + (req.raw_content or b"")
+
+
 class RecordTraffic:
     def response(self, flow: http.HTTPFlow) -> None:
         req = flow.request
@@ -42,7 +48,7 @@ class RecordTraffic:
             "method": req.method,
             "url": req.pretty_url,
             "host": req.pretty_host,
-            "req_hash": _sha256(req.raw_content or b""),
+            "req_hash": _sha256(_request_bytes(req)),
             "resp_hash": _sha256(resp.raw_content or b""),
         }
         line = json.dumps(record, sort_keys=True)

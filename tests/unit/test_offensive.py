@@ -1255,6 +1255,27 @@ def test_runner_run_assisted_waits_for_approval(app, config, db):
     assert all(i.state == "pending_approval" for i in intents)
 
 
+def test_runner_propose_intent_parks_at_approval(app, config, db):
+    _setup_target(app, db)
+    runner = OffensiveRunner(app)
+    task = runner.create_task("default", "10.10.10.5", goal="g", objective="web", mode="assisted")
+    candidate = IntentCandidate(type="http_probe", target="http://10.10.10.5/",
+                                payload={}, rationale="baseline", confidence="high", source="manual")
+    intent = runner.propose_intent(task.id, candidate)
+    assert intent.state == "pending_approval"  # assisted -> every action needs a decision
+    assert intent.type == "http_probe" and intent.source == "manual"
+
+
+def test_runner_propose_intent_rejects_out_of_scope(app, config, db):
+    _setup_target(app, db)
+    runner = OffensiveRunner(app)
+    task = runner.create_task("default", "10.10.10.5", goal="g", objective="web", mode="assisted")
+    candidate = IntentCandidate(type="http_probe", target="http://10.99.99.99/",
+                                payload={}, rationale="baseline", confidence="high", source="manual")
+    with pytest.raises(IntentRejected):
+        runner.propose_intent(task.id, candidate)
+
+
 def test_runner_run_assisted_deny_all_completes(app, config, db):
     _setup_target(app, db)
     runner = OffensiveRunner(app, approve=lambda intent: False)

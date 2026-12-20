@@ -37,6 +37,7 @@ from aiszx.offensive.models import (
     TERMINAL_TASK_STATES,
     WAITING_APPROVAL,
     Intent,
+    IntentCandidate,
     Task,
     TaskPlan,
 )
@@ -100,6 +101,31 @@ class OffensiveRunner:
             pinned_address=pinned, budget=budget or {}, owner_pid=None, owner_host=None, vhosts=vhosts,
             plan=TaskPlan.initial(objective).to_dict(),
         )
+
+    def propose_intent(self, task_ref: str, candidate: IntentCandidate) -> Intent:
+        """Validate and add a single manually-proposed intent (e.g. a ``custom_command``).
+
+        Unlike the deterministic planner, this lets an operator inject a specific action — such as a
+        sandboxed ``custom_command``/``custom_poc`` — without an LLM. The candidate still passes the
+        same scope/validator gate, and intrusive intents are parked at ``pending_approval`` for an
+        explicit decision.
+        """
+        task = self.store.find_task(task_ref)
+        if task is None:
+            raise NotFoundError(f"no offensive task {task_ref!r}; see `offensive list`")
+        if task.status in TERMINAL_TASK_STATES:
+            raise AiszxError(f"task {task.id} is {task.status}; cannot add intents")
+        eng = self._engagement(task)
+        validator = IntentValidator(self.config, is_in_scope=self._scope_fn(eng),
+                                    exists_asset=self._asset_exists(task.id))
+        validated = validator.validate(candidate, mode=task.mode)
+        for warning in validated.warnings:
+            self.progress(f"warning: {warning}")
+        state = PENDING_APPROVAL if validated.approval_required else APPROVED
+        intent, created = self.store.add_intent(task.id, candidate, state=state)
+        if not created:
+            self.progress(f"intent already present: {intent.id}")
+        return intent
 
     # -- execution -----------------------------------------------------------
     def run(self, task_ref: str) -> Task:
