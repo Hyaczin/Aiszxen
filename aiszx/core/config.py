@@ -103,6 +103,12 @@ FRAMEWORK_SCHEMA: dict[str, Any] = {
         "bruteforce_users": ListOf(str),
         "allowed_intent_types": ListOf(str),
         "blocked_intent_types": ListOf(str),
+        "allow_custom_commands": bool,
+        "sandbox": {
+            "enabled": bool,
+            "image": str,
+            "proxy": Optional(str),
+        },
         "approvals": {
             "assisted": Choice("all", "none"),
             "semi_auto_risks": ListOf(str),
@@ -282,6 +288,13 @@ class OffensiveMsfrpcConfig:
 
 
 @dataclass(frozen=True)
+class OffensiveSandboxConfig:
+    enabled: bool
+    image: str
+    proxy: str | None
+
+
+@dataclass(frozen=True)
 class OffensiveConfig:
     enabled: bool
     require_authorisation_ref: bool
@@ -299,6 +312,8 @@ class OffensiveConfig:
     bruteforce_users: tuple[str, ...]
     allowed_intent_types: tuple[str, ...]
     blocked_intent_types: tuple[str, ...]
+    allow_custom_commands: bool
+    sandbox: OffensiveSandboxConfig
     approval_assisted: str
     approval_semi_auto_risks: tuple[str, ...]
     approval_auto_risks: tuple[str, ...]
@@ -453,6 +468,8 @@ def _build(merged: dict[str, Any], *, data_dir: Path, user_config_dir: Path, sou
             bruteforce_users=tuple(off["bruteforce_users"]),
             allowed_intent_types=tuple(off["allowed_intent_types"]),
             blocked_intent_types=tuple(off["blocked_intent_types"]),
+            allow_custom_commands=off["allow_custom_commands"],
+            sandbox=OffensiveSandboxConfig(**off["sandbox"]),
             approval_assisted=off["approvals"]["assisted"],
             approval_semi_auto_risks=tuple(off["approvals"]["semi_auto_risks"]),
             approval_auto_risks=tuple(off["approvals"]["auto_risks"]),

@@ -87,6 +87,9 @@ class IntentValidator:
                     f"{candidate.type} requires offensive.{spec.enabled_setting}=true; it is currently disabled")
         if candidate.type == "persistence":
             raise IntentRejected("persistence is not implemented and is blocked")
+        if candidate.type in ("custom_command", "custom_poc") and not self.config.sandbox.enabled:
+            raise IntentRejected(f"{candidate.type} is a novel, sandbox-only action; "
+                                 "enable offensive.sandbox.enabled to run it")
 
         target = self._target(candidate.type, candidate.target)
         payload = self._payload(candidate.type, candidate.payload, target)
@@ -129,7 +132,7 @@ class IntentValidator:
         if intent_type in ("exploit_check", "exploit_run", "credential_validation", "lateral_exec",
                            "kerberoast", "pass_the_hash", "dcsync", "gmsa_read", "laps_read",
                            "adcs_enrol",
-                           "reverse_shell", "post_session", "local_exploit",
+                           "reverse_shell", "post_session", "local_exploit", "custom_command", "custom_poc",
                            "port_scan", "ftp_enum", "smb_enum", "snmp_enum", "service_enum",
                            "vhost_discovery", "bruteforce", "mimikatz_dump", "windows_privesc_check",
                            "hash_crack", "ssh_privesc_check", "ad_recon", *NSE_ENUM_TYPES):
@@ -641,6 +644,21 @@ class IntentValidator:
             if not str(lport).isdigit() or not (1 <= int(lport) <= 65535):
                 raise IntentRejected("invalid LPORT")
             return {"module": module, "session": session, "lhost": lhost, "lport": str(lport)}
+        if intent_type in ("custom_command", "custom_poc"):
+            self._keys(payload, {"argv", "explanation"})
+            argv = payload.get("argv")
+            if not isinstance(argv, list) or not (1 <= len(argv) <= 20):
+                raise IntentRejected(f"{intent_type} argv must be a list of 1-20 tokens")
+            clean_argv = []
+            for token in argv:
+                if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_./@:=+%-]{1,128}", token):
+                    raise IntentRejected(
+                        f"{intent_type} argv token is invalid (no spaces, quotes or shell metacharacters)")
+                clean_argv.append(token)
+            explanation = payload.get("explanation", "")
+            if not isinstance(explanation, str) or len(explanation) > 1000 or CONTROL.search(explanation):
+                raise IntentRejected(f"{intent_type} explanation must be at most 1000 control-free characters")
+            return {"argv": clean_argv, "explanation": explanation}
         raise IntentRejected(f"no payload validator for {intent_type}")
 
     @staticmethod

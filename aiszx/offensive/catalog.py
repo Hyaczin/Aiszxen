@@ -51,6 +51,8 @@ PRODUCES = {
     "reverse_shell": ["session"],
     "post_session": ["session"],
     "local_exploit": ["session"],
+    "custom_command": ["fact"],
+    "custom_poc": ["fact"],
 }
 
 

@@ -312,6 +312,13 @@ tools:
     pipx: certipy-ad
     git: https://github.com/ly4k/Certipy.git
 
+  docker:
+    description: Ephemeral sandbox runtime for novel/LLM-supplied actions (custom_command/custom_poc)
+    binaries: [docker]
+    apt: docker.io
+    version_cmd: [--version]
+    version_regex: 'Docker version (\d+\.\d+(?:\.\d+)?)'
+
 # What each group of future modules needs. `tools check` reports readiness.
 #   requires      all must be available
 #   requires_any  at least one must be available

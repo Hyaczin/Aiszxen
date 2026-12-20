@@ -117,11 +117,42 @@ def execute(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         "reverse_shell": reverse_shell,
         "post_session": post_session,
         "local_exploit": local_exploit,
+        "custom_command": custom_command,
+        "custom_poc": custom_command,
         "persistence": _persistence,
     }.get(intent.type)
     if handler is None:
         raise IntentError(f"no adapter for intent type {intent.type!r}")
     return handler(intent, ctx)
+
+
+def custom_command(intent: Intent, ctx: ToolContext) -> ToolOutcome:
+    """Run a novel, operator/LLM-supplied command inside the ephemeral sandbox.
+
+    ``custom_command`` is the one intent whose argv is not a pre-approved catalogue shape, so it
+    runs only in the sandbox, with egress through the recording proxy. The validator already
+    requires ``offensive.sandbox.enabled``; this adapter is the second line of defence and builds
+    the ``docker run`` command through the normal tool boundary — it never runs on the host.
+    """
+    sandbox = ctx.app.config.offensive.sandbox
+    if not sandbox.enabled:
+        raise IntentError("custom_command is sandbox-only and offensive.sandbox.enabled is false")
+    from aiszx.offensive.sandbox import docker_run_argv
+
+    out = ctx.artifact_dir(intent)
+    host = _bare_host(intent.target)
+    argv = intent.payload.get("argv") or []
+    docker_argv = docker_run_argv(
+        image=sandbox.image, argv=argv, proxy=sandbox.proxy,
+        scope_host=host, evidence_dir=str(out),
+    )
+    cmd = Command(label=intent.type, tool="docker", argv=docker_argv, targets=[host],
+                  timeout=ctx.app.config.offensive.timeouts.get(intent.type, 120))
+    result = ctx.run(cmd, out_dir=out)
+    if not result.succeeded:
+        return result
+    result.facts.append(IntentFact("custom_command.completed", {"argv": argv}))
+    return result
 
 
 # -- web ---------------------------------------------------------------------

@@ -636,10 +636,47 @@ class OffensiveStore:
             if classification:
                 self.add_node_for_existing_finding(finding_id_value, classification)
 
+    def record_reverification(self, finding_id_value: str, *, re_confirmed: bool | None,
+                              note: str | None = None) -> bool:
+        """Apply an independent re-verification ("prove it") verdict to a finding.
+
+        ``re_confirmed=True`` closes the proof gap as a confirmed observation; ``False`` rules the
+        finding out as a false positive; ``None`` records an inconclusive pass. The verdict is kept
+        on the analyst channel so it survives re-assessment and reaches reports.
+        """
+        from aiszx.offensive.proof import reverify
+
+        row = self.db.query_one("SELECT * FROM findings WHERE id = ?", (finding_id_value,))
+        if row is None:
+            return False
+        verdict = reverify(row["classification"], re_confirmed=re_confirmed)
+        now = iso()
+        with self.db.transaction():
+            self.db.execute(
+                "UPDATE findings SET analyst_classification = ?, analyst_notes = COALESCE(?, analyst_notes),"
+                " analyst_updated_at = ?, last_seen_at = ? WHERE id = ?",
+                (verdict, note or f"re-verification: {verdict}", now, now, finding_id_value),
+            )
+            self.add_node_for_existing_finding(finding_id_value, verdict)
+        return True
+
+    def record_traffic(self, task_id: str, *, intent_id: str | None, method: str, url: str,
+                       host: str, req_hash: str, resp_hash: str) -> str:
+        """Record one captured request/response pair from the recording proxy, bound to an intent."""
+        now = iso()
+        traffic_id = new_evidence_id()
+        with self.db.transaction():
+            self.db.execute(
+                "INSERT INTO offensive_traffic (id, task_id, intent_id, method, url, host,"
+                " req_hash, resp_hash, captured_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (traffic_id, task_id, intent_id, method, url, host, req_hash, resp_hash, now),
+            )
+        return traffic_id
+
     def add_node_for_existing_finding(self, finding_id_value: str, state: str) -> None:
         row = self.db.query_one("SELECT * FROM findings WHERE id = ?", (finding_id_value,))
         if row and row["origin_ref"]:
-            self.add_node(row["task_id"], f"finding:{finding_id_value}", "finding", finding_id_value,
+            self.add_node(row["origin_ref"], f"finding:{finding_id_value}", "finding", finding_id_value,
                           row["title"], state=state)
 
     def findings(self, task_id: str) -> list[dict[str, Any]]:

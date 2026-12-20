@@ -51,6 +51,11 @@ offensive:
   allow_bruteforce: false           # hydra wordlist brute force; HIGH lockout/DoS risk — enable only for targets without lockout
   bruteforce_wordlist: null         # password list for brute force (e.g. /usr/share/wordlists/rockyou.txt)
   bruteforce_users: [admin, administrator, root, guest, user, test]
+  allow_custom_commands: false      # novel operator/LLM-supplied commands (custom_command); sandbox-only
+  sandbox:
+    enabled: false                  # ephemeral container + recording proxy for novel actions
+    image: aiszx/sandbox:kali       # container image for the sandboxed runtime
+    proxy: null                     # recording MITM proxy address (e.g. http://127.0.0.1:8080)
   allowed_intent_types:
     - http_probe
     - content_discovery
@@ -158,6 +163,8 @@ offensive:
     gmsa_read: 180
     laps_read: 180
     adcs_enrol: 300
+    custom_command: 120
+    custom_poc: 300
   max_output_bytes: 5242880
   wordlist: null                    # null -> bundled minimal web-content list
   nuclei_templates: null            # null -> nuclei's installed default templates

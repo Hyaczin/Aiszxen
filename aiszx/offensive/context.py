@@ -94,3 +94,22 @@ def _render(kind: str, items: list) -> str:
             out.append(asset.key)
     return "; ".join(out)
 
+
+
+def summarize_delta(task, assets, intents, findings, *, seen_asset_keys=None, seen_intent_ids=None) -> str:
+    """Return :func:`summarize` output, led by the graph change since the previous planning pass.
+
+    ``seen_asset_keys`` / ``seen_intent_ids`` are the natural keys observed on the previous pass;
+    pass them to surface only what changed, or ``None`` for a first-pass full summary. This is the
+    graph-delta feed for the LLM navigator: bounded change, not the whole history.
+    """
+    from aiszx.offensive.summarize import graph_delta
+
+    delta = graph_delta(assets, intents, seen_asset_keys=seen_asset_keys, seen_intent_ids=seen_intent_ids)
+    if seen_asset_keys is None and seen_intent_ids is None:
+        header = "Delta since last plan: (first pass; full graph follows)"
+    else:
+        header = (f"Delta since last plan: {len(delta['assets'])} new asset(s), "
+                  f"{len(delta['intents'])} new intent(s)")
+    return header + "\n" + summarize(task, assets, intents, findings)
+

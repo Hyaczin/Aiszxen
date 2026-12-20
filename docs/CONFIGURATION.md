@@ -66,6 +66,9 @@ The goal-driven offensive subsystem is configured under the `offensive:` key in 
 | `offensive.allow_bruteforce` | `false` | allow hydra wordlist brute force (intrusive; disclaimer + double-confirm) |
 | `offensive.bruteforce_wordlist` | `null` | password list for `bruteforce` (required when `allow_bruteforce` is true) |
 | `offensive.bruteforce_users` | `admin, administrator, root, guest, user, test` | usernames to try in `bruteforce` |
+| `offensive.allow_custom_commands` | `false` | allow the novel `custom_command` intent (sandbox-only) |
+| `offensive.sandbox.enabled` | `false` | allow novel/LLM-supplied commands to run in an ephemeral sandbox |
+| `offensive.sandbox.image` / `proxy` | see file | sandbox container image / recording MITM proxy address |
 | `offensive.approvals.assisted` | `all` | approval policy for `--mode assisted` |
 | `offensive.approvals.semi_auto_risks` | `intrusive, destructive` | risks that still need approval in semi-auto |
 | `offensive.approvals.auto_risks` | *(empty)* | risks that need approval in auto (intrusive/destructive always do) |

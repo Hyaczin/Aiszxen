@@ -11,7 +11,13 @@ from __future__ import annotations
 import pytest
 
 from aiszx.app import AppContext
-from aiszx.core.config import OffensiveBudget, OffensiveConfig, OffensiveLlmConfig, OffensiveMsfrpcConfig
+from aiszx.core.config import (
+    OffensiveBudget,
+    OffensiveConfig,
+    OffensiveLlmConfig,
+    OffensiveMsfrpcConfig,
+    OffensiveSandboxConfig,
+)
 from aiszx.core.errors import AiszxError
 from aiszx.offensive.msfrpc import MsfRpcClient
 from aiszx.offensive.models import (
@@ -83,6 +89,8 @@ def _config(**overrides) -> OffensiveConfig:
         bruteforce_users=("admin", "root"),
         allowed_intent_types=tuple(INTENT_TYPES),
         blocked_intent_types=("persistence",),
+        allow_custom_commands=False,
+        sandbox=OffensiveSandboxConfig(False, "aiszx/sandbox:kali", None),
         approval_assisted="all",
         approval_semi_auto_risks=("intrusive", "destructive"),
         approval_auto_risks=(),
@@ -114,6 +122,102 @@ def test_validator_accepts_in_scope_http_probe():
     out = v.validate(candidate, mode="assisted")
     assert out.risk == "active_safe"
     assert out.approval_required is True  # assisted mode defaults to approving everything
+
+
+# -- custom_command (novel, sandbox-gated) --------------------------------------
+
+def test_custom_command_is_rejected_when_disabled_by_default():
+    v = _validator()  # allow_custom_commands=False → enabled_setting gate
+    candidate = IntentCandidate(type="custom_command", target="10.10.10.5",
+                                payload={"argv": ["id"]}, rationale="whoami")
+    with pytest.raises(IntentRejected):
+        v.validate(candidate, mode="semi_auto")
+
+
+def test_custom_command_requires_sandbox():
+    cfg = _config(allow_custom_commands=True,
+                  sandbox=OffensiveSandboxConfig(False, "aiszx/sandbox:kali", None))
+    v = _validator(cfg)
+    candidate = IntentCandidate(type="custom_command", target="10.10.10.5",
+                                payload={"argv": ["id"]}, rationale="whoami")
+    with pytest.raises(IntentRejected) as exc:
+        v.validate(candidate, mode="semi_auto")
+    assert "sandbox" in str(exc.value)
+
+
+def test_custom_command_accepted_with_sandbox_and_approval():
+    cfg = _config(allow_custom_commands=True,
+                  sandbox=OffensiveSandboxConfig(True, "aiszx/sandbox:kali", None))
+    v = _validator(cfg)
+    candidate = IntentCandidate(type="custom_command", target="10.10.10.5",
+                                payload={"argv": ["id", "-u"], "explanation": "confirm identity"},
+                                rationale="whoami")
+    out = v.validate(candidate, mode="semi_auto")
+    assert out.risk == "intrusive"
+    assert out.approval_required is True
+    assert out.payload == {"argv": ["id", "-u"], "explanation": "confirm identity"}
+
+
+def test_custom_command_rejects_shell_metacharacters():
+    cfg = _config(allow_custom_commands=True,
+                  sandbox=OffensiveSandboxConfig(True, "aiszx/sandbox:kali", None))
+    v = _validator(cfg)
+    for argv in (["id; rm -rf /"], ["cat /etc/passwd | grep root"], ["$(whoami)"], ["a b"]):
+        candidate = IntentCandidate(type="custom_command", target="10.10.10.5",
+                                    payload={"argv": argv}, rationale="r")
+        with pytest.raises(IntentRejected):
+            v.validate(candidate, mode="semi_auto")
+
+
+def test_custom_command_is_registered_intrusive_and_sandbox_gated():
+    spec = INTENT_TYPES["custom_command"]
+    assert spec.risk == "intrusive"
+    assert spec.enabled_setting == "allow_custom_commands"
+
+
+def test_custom_poc_requires_sandbox():
+    cfg = _config(allow_custom_commands=True,
+                  sandbox=OffensiveSandboxConfig(False, "aiszx/sandbox:kali", None))
+    v = _validator(cfg)
+    candidate = IntentCandidate(type="custom_poc", target="10.10.10.5",
+                                payload={"argv": ["id"]}, rationale="r")
+    with pytest.raises(IntentRejected) as exc:
+        v.validate(candidate, mode="semi_auto")
+    assert "sandbox" in str(exc.value)
+
+
+def test_store_record_reverification_and_traffic(services, config, db):
+    from aiszx.assessment.model import CONFIRMED, FALSE_POSITIVE, HYPOTHESIS, FindingDraft
+
+    services["scope"].add(services["default"], "10.10.10.0/24")
+    target = services["targets"].add("default", "10.10.10.5").target
+    store = OffensiveStore(db, config.data_dir)
+    task = store.create_task(engagement_id=services["default"].id, target_id=target.id,
+                             target_name=target.canonical, goal="g", objective="web", mode="assisted",
+                             phase="recon", run_id="run1", run_dir="run1", pinned_address=None,
+                             budget={}, owner_pid=None, owner_host=None)
+    draft = FindingDraft(rule_id="OFF-X", title="t", severity="medium", confidence="low",
+                         classification=HYPOTHESIS, description="d")
+    fid, created = store.record_finding(task, draft, intent_id=None)
+    assert created is True
+
+    # a positive re-verification closes the proof gap as confirmed
+    assert store.record_reverification(fid, re_confirmed=True, note="re-run confirmed") is True
+    row = db.query_one("SELECT analyst_classification, analyst_notes FROM findings WHERE id = ?", (fid,))
+    assert row["analyst_classification"] == CONFIRMED
+    assert "re-run confirmed" in (row["analyst_notes"] or "")
+
+    # a negative re-run rules it out
+    store.record_reverification(fid, re_confirmed=False)
+    row = db.query_one("SELECT analyst_classification FROM findings WHERE id = ?", (fid,))
+    assert row["analyst_classification"] == FALSE_POSITIVE
+
+    # recording-proxy traffic is bound to the task
+    tid = store.record_traffic(task.id, intent_id=None, method="GET", url="http://x/",
+                               host="x", req_hash="aa", resp_hash="bb")
+    assert tid
+    trow = db.query_one("SELECT req_hash, resp_hash FROM offensive_traffic WHERE id = ?", (tid,))
+    assert (trow["req_hash"], trow["resp_hash"]) == ("aa", "bb")
 
 
 def test_validator_rejects_cloud_metadata_host():

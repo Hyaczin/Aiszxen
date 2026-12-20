@@ -388,13 +388,16 @@ class ReportBuilder:
 
     # -- 11-14 -----------------------------------------------------------------
     def _finding(self, r) -> dict[str, Any]:
+        from aiszx.offensive.proof import proof_state
+
         cls = r["analyst_classification"] or r["classification"]
         refs = []
         for ref in json.loads(r["evidence_json"] or "[]"):
             run = self.runs.get(ref.get("run_id"))
             refs.append({**ref, "files": self._useful(run["workspace_path"], ref.get("files", [])) if run else []})
         return {"id": r["id"], "rule_id": r["rule_id"], "title": r["title"], "severity": r["severity"],
-                "confidence": r["confidence"], "classification": cls, "tool_classification": r["classification"],
+                "confidence": r["confidence"], "classification": cls, "proof_state": proof_state(cls),
+                "tool_classification": r["classification"],
                 "analyst_classification": r["analyst_classification"], "analyst_notes": r["analyst_notes"],
                 "status": r["status"], "service": r["service_key"], "location": r["location"],
                 "where": r["service_key"] or r["location"], "description": r["description"], "impact": r["impact"],
