@@ -660,6 +660,32 @@ class OffensiveStore:
             self.add_node_for_existing_finding(finding_id_value, verdict)
         return True
 
+    def reverifiable_findings(self, task_id: str) -> list[dict[str, Any]]:
+        """Open-proof-gap findings whose producing intent can be independently re-verified.
+
+        Returns one dict per re-runnable finding: ``{finding_id, type, target, payload}`` — the
+        exact inputs to re-run the producing intent for a clean "prove it" pass.
+        """
+        from aiszx.offensive.proof import PROOF_OPEN, is_reverifiable, proof_state
+
+        out: list[dict[str, Any]] = []
+        for row in self.db.query(
+            "SELECT id, classification, details_json FROM findings WHERE origin = 'offensive'"
+            " AND origin_ref = ? AND status = 'open'", (task_id,)):
+            if proof_state(row["classification"]) != PROOF_OPEN:
+                continue
+            details = _loads(row["details_json"], {})
+            intent_id = (details.get("offensive") or {}).get("intent")
+            if not intent_id:
+                continue
+            irow = self.db.query_one(
+                "SELECT type, target, payload_json FROM offensive_intents WHERE id = ?", (intent_id,))
+            if irow is None or not is_reverifiable(irow["type"]):
+                continue
+            out.append({"finding_id": row["id"], "type": irow["type"], "target": irow["target"],
+                        "payload": _loads(irow["payload_json"], {})})
+        return out
+
     def record_traffic(self, task_id: str, *, intent_id: str | None, method: str, url: str,
                        host: str, req_hash: str, resp_hash: str) -> str:
         """Record one captured request/response pair from the recording proxy, bound to an intent."""

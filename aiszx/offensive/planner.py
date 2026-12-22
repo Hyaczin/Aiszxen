@@ -87,6 +87,8 @@ class Planner:
             candidates = self._attack(task, by_kind, notes)
         elif phase == "post":
             candidates = self._post(task, by_kind, notes)
+        elif phase == "validation":
+            candidates = self.reverify(task, store).candidates
         else:
             candidates = []
         candidates += self._authenticated(task, by_kind, store)
@@ -131,6 +133,45 @@ class Planner:
             candidates = self._llm.propose(task, context, task.phase)
         except Exception as exc:  # an LLM outage must never block self-correction
             return Plan([], [f"LLM reflection skipped: {exc}"])
+        return Plan(candidates, [])
+
+    def explore(self, task: Task, store) -> Plan:
+        """Novel exploration: a last-chance LLM pass when the deterministic plan is exhausted.
+
+        Fires when the deterministic planner has nothing further for the phase. The model may
+        propose any in-catalogue intent or a sandboxed ``custom_command``/``custom_poc`` to keep
+        advancing the goal. Deterministic candidates always run first; this only adds bounded,
+        validated proposals.
+        """
+        if not self._llm.enabled:
+            return Plan([], [])
+        from aiszx.offensive.context import summarize
+
+        context = ("EXPLORE: the deterministic planner has no further steps for this phase. Propose "
+                   "one or two novel next actions to advance toward the goal; a sandboxed "
+                   "custom_command/custom_poc is allowed. Only propose actions whose preconditions "
+                   "are already observed.\n"
+                   + summarize(task, store.assets(task.id), store.intents(task.id), store.findings(task.id)))
+        try:
+            candidates = self._llm.propose(task, context, task.phase)
+        except Exception as exc:  # an LLM outage must never block the loop
+            return Plan([], [f"LLM exploration skipped: {exc}"])
+        return Plan(candidates, [])
+
+    def reverify(self, task: Task, store) -> Plan:
+        """Re-propose re-runnable open-proof-gap findings for an independent re-verification run.
+
+        Runs in the ``validation`` phase. Each candidate re-runs the finding's producing intent (a
+        clean, independent check). The downstream fingerprint dedup skips a byte-identical re-run —
+        closing the gap via ``record_reverification`` on a reproduced/failed re-run is the follow-up.
+        """
+        candidates = []
+        for finding in store.reverifiable_findings(task.id):
+            candidates.append(IntentCandidate(
+                type=finding["type"], target=finding["target"], payload=finding["payload"],
+                rationale=f"Re-verify finding {finding['finding_id']} (independent clean re-run).",
+                confidence="low", source="heuristic",
+            ))
         return Plan(candidates, [])
 
     # -- phases --------------------------------------------------------------

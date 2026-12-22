@@ -52,6 +52,7 @@ offensive:
   bruteforce_wordlist: null         # password list for brute force (e.g. /usr/share/wordlists/rockyou.txt)
   bruteforce_users: [admin, administrator, root, guest, user, test]
   allow_custom_commands: false      # novel operator/LLM-supplied commands (custom_command); sandbox-only
+  allow_intrusive_auto: false       # hands-free: auto-run intrusive intents (needs sandbox.enabled; destructive never auto)
   sandbox:
     enabled: false                  # ephemeral container + recording proxy for novel actions
     image: aiszx/sandbox:kali       # container image for the sandboxed runtime

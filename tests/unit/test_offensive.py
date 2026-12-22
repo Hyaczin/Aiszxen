@@ -90,6 +90,7 @@ def _config(**overrides) -> OffensiveConfig:
         allowed_intent_types=tuple(INTENT_TYPES),
         blocked_intent_types=("persistence",),
         allow_custom_commands=False,
+        allow_intrusive_auto=False,
         sandbox=OffensiveSandboxConfig(False, "aiszx/sandbox:kali", None, "none"),
         approval_assisted="all",
         approval_semi_auto_risks=("intrusive", "destructive"),
@@ -1319,6 +1320,77 @@ def test_context_summarize_surfaces_failure_error():
                              error_message="connection timed out", result={})
     text = summarize(task, [], [intent], [])
     assert "connection timed out" in text
+
+
+def test_planner_explore_proposes_novel_action():
+    from types import SimpleNamespace
+
+    from aiszx.offensive.planner import Planner
+
+    store = SimpleNamespace(intents=lambda task_id, state=None, phase=None, limit=None: [],
+                            assets=lambda task_id: [], findings=lambda task_id: [])
+    task = SimpleNamespace(id="t", target_name="x", phase="attack", objective="web", goal="g", plan=None)
+    planner = Planner(_config(llm=OffensiveLlmConfig(True, "m", "https://x/v1", 30, 3, False, "active_noisy", None)))
+    planner._llm.propose = lambda task, context, phase: [
+        IntentCandidate(type="custom_command", target="10.10.10.5", payload={"argv": ["id"]},
+                        rationale="explore", confidence="low", source="llm"),
+    ]
+    plan = planner.explore(task, store)
+    assert [c.type for c in plan.candidates] == ["custom_command"]
+
+
+def test_planner_reverify_reproposes_findings():
+    from types import SimpleNamespace
+
+    from aiszx.offensive.planner import Planner
+
+    store = SimpleNamespace(reverifiable_findings=lambda task_id: [
+        {"finding_id": "F-1", "type": "sqli_test", "target": "http://x/?id=1", "payload": {}},
+    ])
+    task = SimpleNamespace(id="t", target_name="x", phase="validation", objective="web", goal="g", plan=None)
+    plan = Planner(_config()).reverify(task, store)
+    assert len(plan.candidates) == 1
+    assert plan.candidates[0].type == "sqli_test" and plan.candidates[0].source == "heuristic"
+
+
+def test_validator_intrusive_auto_only_when_sandboxed():
+    from aiszx.offensive.models import INTENT_TYPES
+
+    spec = INTENT_TYPES["kerberoast"]  # intrusive
+    # default: intrusive always requires approval, even in auto mode
+    assert _validator(_config(allow_kerberoasting=True)).approval_required(spec, "auto") is True
+    # opting in without the sandbox is still gated
+    assert _validator(_config(allow_kerberoasting=True, allow_intrusive_auto=True)
+                      ).approval_required(spec, "auto") is True
+    # opt-in AND sandbox -> auto may proceed on intrusive
+    v = _validator(_config(allow_kerberoasting=True, allow_intrusive_auto=True,
+                           sandbox=OffensiveSandboxConfig(True, "k", None, "none")))
+    assert v.approval_required(spec, "auto") is False
+    # destructive stays human-always
+    assert v.approval_required(INTENT_TYPES["persistence"], "auto") is True
+
+
+def test_store_reverifiable_findings(services, config, db):
+    from aiszx.assessment.model import HYPOTHESIS, FindingDraft
+    from aiszx.offensive.models import IntentCandidate
+    from aiszx.offensive.store import OffensiveStore
+
+    services["scope"].add(services["default"], "10.10.10.0/24")
+    target = services["targets"].add("default", "10.10.10.5").target
+    store = OffensiveStore(db, config.data_dir)
+    task = store.create_task(engagement_id=services["default"].id, target_id=target.id,
+                             target_name=target.canonical, goal="g", objective="web", mode="assisted",
+                             phase="recon", run_id="run4", run_dir="run4", pinned_address=None,
+                             budget={}, owner_pid=None, owner_host=None)
+    intent, _ = store.add_intent(task.id, IntentCandidate(type="sqli_test", target="http://10.10.10.5/x?id=1",
+                                                          payload={}, rationale="r", confidence="low"),
+                                 state="completed")
+    draft = FindingDraft(rule_id="OFF-X", title="t", severity="medium", confidence="low",
+                         classification=HYPOTHESIS, description="d")
+    fid, created = store.record_finding(task, draft, intent_id=intent.id)
+    assert created
+    rows = store.reverifiable_findings(task.id)
+    assert rows == [{"finding_id": fid, "type": "sqli_test", "target": "http://10.10.10.5/x?id=1", "payload": {}}]
 
 
 def test_runner_run_assisted_deny_all_completes(app, config, db):

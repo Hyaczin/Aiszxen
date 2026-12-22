@@ -183,7 +183,8 @@ class OffensiveRunner:
                 self.store.update_task(task_id, status=WAITING_APPROVAL)
                 break
             if added == 0 and executed == 0 and reflected == 0:
-                if not self._advance(task):
+                explored = self._explore(task)
+                if explored == 0 and not self._advance(task):
                     break
 
     def _plan(self, task: Task) -> int:
@@ -198,6 +199,13 @@ class OffensiveRunner:
         if requeued:
             self.progress(f"[reflect] requeued {requeued} failed intent(s) for retry")
         plan = self.planner.reflect(task, self.store)
+        for note in plan.notes:
+            self.progress(f"note: {note}")
+        return self._add_candidates(task, plan.candidates)
+
+    def _explore(self, task: Task) -> int:
+        """Novel exploration: a last-chance LLM pass before advancing the phase."""
+        plan = self.planner.explore(task, self.store)
         for note in plan.notes:
             self.progress(f"note: {note}")
         return self._add_candidates(task, plan.candidates)

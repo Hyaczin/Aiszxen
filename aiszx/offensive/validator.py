@@ -109,8 +109,13 @@ class IntentValidator:
 
     # -- policy --------------------------------------------------------------
     def approval_required(self, spec: IntentTypeSpec, mode: str) -> bool:
-        if spec.risk in ("intrusive", "destructive"):
-            return True
+        if spec.risk == "destructive":
+            return True  # never automatic, ever
+        if spec.risk == "intrusive":
+            # Hands-free: intrusive may auto-run only when the operator explicitly opts in AND the
+            # sandbox (blast-radius isolation) is enabled; otherwise the intrusive hard floor holds.
+            if not (self.config.allow_intrusive_auto and self.config.sandbox.enabled):
+                return True
         if mode == "assisted":
             return self.config.approval_assisted == "all"
         if mode == "semi_auto":

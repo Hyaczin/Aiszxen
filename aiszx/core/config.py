@@ -104,6 +104,7 @@ FRAMEWORK_SCHEMA: dict[str, Any] = {
         "allowed_intent_types": ListOf(str),
         "blocked_intent_types": ListOf(str),
         "allow_custom_commands": bool,
+        "allow_intrusive_auto": bool,
         "sandbox": {
             "enabled": bool,
             "image": str,
@@ -315,6 +316,7 @@ class OffensiveConfig:
     allowed_intent_types: tuple[str, ...]
     blocked_intent_types: tuple[str, ...]
     allow_custom_commands: bool
+    allow_intrusive_auto: bool
     sandbox: OffensiveSandboxConfig
     approval_assisted: str
     approval_semi_auto_risks: tuple[str, ...]
@@ -473,6 +475,7 @@ def _build(merged: dict[str, Any], *, data_dir: Path, user_config_dir: Path, sou
             allowed_intent_types=tuple(off["allowed_intent_types"]),
             blocked_intent_types=tuple(off["blocked_intent_types"]),
             allow_custom_commands=off["allow_custom_commands"],
+            allow_intrusive_auto=off["allow_intrusive_auto"],
             sandbox=OffensiveSandboxConfig(**off["sandbox"]),
             approval_assisted=off["approvals"]["assisted"],
             approval_semi_auto_risks=tuple(off["approvals"]["semi_auto_risks"]),
