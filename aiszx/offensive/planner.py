@@ -13,7 +13,7 @@ from ipaddress import ip_address
 from urllib.parse import parse_qsl, urlparse
 
 from aiszx.core.config import OffensiveConfig
-from aiszx.offensive.models import Asset, IntentCandidate, Task
+from aiszx.offensive.models import INTENT_FAILED, Asset, IntentCandidate, Task
 from aiszx.offensive.store import OffensiveStore
 
 
@@ -108,6 +108,30 @@ class Planner:
             except Exception as exc:  # an LLM outage must never block deterministic planning
                 notes.append(f"LLM proposer skipped this cycle: {exc}")
         return Plan(candidates, notes)
+
+    def reflect(self, task: Task, store) -> Plan:
+        """Self-correction: ask the LLM for alternatives after failed intents.
+
+        The runner calls this after a drain cycle that produced failures. It re-feeds the graph —
+        including the failed intents and their errors — so the model can propose different next
+        steps instead of repeating what failed. The deterministic planner remains the floor; this
+        only *adds* bounded candidates that still pass the downstream validator/scope/approval gate.
+        """
+        if not self._llm.enabled:
+            return Plan([], [])
+        failures = store.intents(task.id, state=INTENT_FAILED)
+        if not failures:
+            return Plan([], [])
+        from aiszx.offensive.context import summarize
+
+        context = ("REFLECTION: the intents below failed. Propose different next steps that avoid "
+                   "repeating them; only propose actions whose preconditions are already observed.\n"
+                   + summarize(task, store.assets(task.id), store.intents(task.id), store.findings(task.id)))
+        try:
+            candidates = self._llm.propose(task, context, task.phase)
+        except Exception as exc:  # an LLM outage must never block self-correction
+            return Plan([], [f"LLM reflection skipped: {exc}"])
+        return Plan(candidates, [])
 
     # -- phases --------------------------------------------------------------
     def _recon(self, task: Task, assets: dict[str, list[Asset]], notes: list[str]) -> list[IntentCandidate]:

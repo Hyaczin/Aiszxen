@@ -177,11 +177,12 @@ class OffensiveRunner:
                 break
             added = self._plan(task)
             executed = self._drain(task)
+            reflected = self._reflect(task)
             self._refresh_sessions(task)
             if self.store.pending_approvals(task_id):
                 self.store.update_task(task_id, status=WAITING_APPROVAL)
                 break
-            if added == 0 and executed == 0:
+            if added == 0 and executed == 0 and reflected == 0:
                 if not self._advance(task):
                     break
 
@@ -189,11 +190,24 @@ class OffensiveRunner:
         plan = self.planner.plan(task, self.store)
         for note in plan.notes:
             self.progress(f"note: {note}")
+        return self._add_candidates(task, plan.candidates)
+
+    def _reflect(self, task: Task) -> int:
+        """Self-correction: requeue bounded failed intents, then let the LLM propose alternatives."""
+        requeued = self.store.requeue_failed(task.id, max_attempts=self.config.budget.max_attempts)
+        if requeued:
+            self.progress(f"[reflect] requeued {requeued} failed intent(s) for retry")
+        plan = self.planner.reflect(task, self.store)
+        for note in plan.notes:
+            self.progress(f"note: {note}")
+        return self._add_candidates(task, plan.candidates)
+
+    def _add_candidates(self, task: Task, candidates: list[IntentCandidate]) -> int:
         eng = self._engagement(task)
         validator = IntentValidator(self.config, is_in_scope=self._scope_fn(eng),
                                     exists_asset=self._asset_exists(task.id))
         added = 0
-        for candidate in plan.candidates:
+        for candidate in candidates:
             try:
                 validated = validator.validate(candidate, mode=task.mode)
             except IntentRejected as exc:
@@ -202,7 +216,7 @@ class OffensiveRunner:
             for warning in validated.warnings:
                 self.progress(f"       warning: {warning}")
             if validated.approval_required and self.approve_cb is None:
-                intent, created = self.store.add_intent(task.id, candidate, state=PENDING_APPROVAL)
+                _, created = self.store.add_intent(task.id, candidate, state=PENDING_APPROVAL)
                 if created:
                     self.progress(f"[approval needed] {candidate.type} {candidate.target}")
                 continue

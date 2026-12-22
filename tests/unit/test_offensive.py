@@ -1276,6 +1276,51 @@ def test_runner_propose_intent_rejects_out_of_scope(app, config, db):
         runner.propose_intent(task.id, candidate)
 
 
+def test_planner_reflect_proposes_alternatives_for_failures():
+    from types import SimpleNamespace
+
+    from aiszx.offensive.models import INTENT_FAILED
+    from aiszx.offensive.planner import Planner
+
+    failed = [SimpleNamespace(id="I-1", type="sqli_test", target="http://x/?id=1",
+                              state=INTENT_FAILED, error_message="timeout", result={})]
+    store = SimpleNamespace(intents=lambda task_id, state=None, phase=None, limit=None: failed,
+                            assets=lambda task_id: [], findings=lambda task_id: [])
+    task = SimpleNamespace(id="t", target_name="x", phase="attack", objective="web", goal="g", plan=None)
+
+    planner = Planner(_config(llm=OffensiveLlmConfig(True, "m", "https://x/v1", 30, 3, False, "active_noisy", None)))
+    planner._llm.propose = lambda task, context, phase: [
+        IntentCandidate(type="lfi_test", target="http://x/?file=1", payload={},
+                        rationale="try LFI instead", confidence="low", source="llm"),
+    ]
+    plan = planner.reflect(task, store)
+    assert [c.type for c in plan.candidates] == ["lfi_test"]
+
+
+def test_planner_reflect_empty_without_llm():
+    from types import SimpleNamespace
+
+    from aiszx.offensive.planner import Planner
+
+    store = SimpleNamespace(intents=lambda task_id, state=None, phase=None, limit=None: [],
+                            assets=lambda task_id: [], findings=lambda task_id: [])
+    task = SimpleNamespace(id="t", target_name="x", phase="attack", objective="web", goal="g", plan=None)
+    planner = Planner(_config())  # LLM disabled by default -> reflect returns empty
+    assert planner.reflect(task, store).candidates == []
+
+
+def test_context_summarize_surfaces_failure_error():
+    from types import SimpleNamespace
+
+    from aiszx.offensive.context import summarize
+
+    task = SimpleNamespace(target_name="x", phase="attack", objective="web", goal="g", plan=None)
+    intent = SimpleNamespace(type="sqli_test", target="http://x/", state="failed",
+                             error_message="connection timed out", result={})
+    text = summarize(task, [], [intent], [])
+    assert "connection timed out" in text
+
+
 def test_runner_run_assisted_deny_all_completes(app, config, db):
     _setup_target(app, db)
     runner = OffensiveRunner(app, approve=lambda intent: False)

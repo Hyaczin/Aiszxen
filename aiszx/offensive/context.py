@@ -55,7 +55,8 @@ def summarize(task, assets, intents, findings) -> str:
         for intent in recent:
             result = intent.result or {}
             summary = result.get("summary") or ""
-            line = f"  {intent.type} {intent.target} [{intent.state}] {summary[:80]}"
+            error = getattr(intent, "error_message", None) or ""
+            line = f"  {intent.type} {intent.target} [{intent.state}] {(summary or error)[:80]}"
             excerpt = (result.get("artifacts") or {}).get("response_excerpt")
             if excerpt:
                 line += f"  response: {excerpt[:200]}"
