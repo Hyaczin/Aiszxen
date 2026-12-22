@@ -13,7 +13,7 @@ from ipaddress import ip_address
 from urllib.parse import parse_qsl, urlparse
 
 from aiszx.core.config import OffensiveConfig
-from aiszx.offensive.models import INTENT_FAILED, Asset, IntentCandidate, Task
+from aiszx.offensive.models import INTENT_FAILED, Asset, IntentCandidate, Task, reverify_ref
 from aiszx.offensive.store import OffensiveStore
 
 
@@ -162,8 +162,8 @@ class Planner:
         """Re-propose re-runnable open-proof-gap findings for an independent re-verification run.
 
         Runs in the ``validation`` phase. Each candidate re-runs the finding's producing intent (a
-        clean, independent check). The downstream fingerprint dedup skips a byte-identical re-run —
-        closing the gap via ``record_reverification`` on a reproduced/failed re-run is the follow-up.
+        clean, independent check) and carries ``source_ref=reverify:<finding id>`` so it gets its
+        own fingerprint and row instead of deduping against the original action.
         """
         candidates = []
         for finding in store.reverifiable_findings(task.id):
@@ -171,6 +171,7 @@ class Planner:
                 type=finding["type"], target=finding["target"], payload=finding["payload"],
                 rationale=f"Re-verify finding {finding['finding_id']} (independent clean re-run).",
                 confidence="low", source="heuristic",
+                source_ref=reverify_ref(finding["finding_id"]),
             ))
         return Plan(candidates, [])
 

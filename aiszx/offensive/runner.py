@@ -329,6 +329,20 @@ class OffensiveRunner:
         self.progress(f"[{outcome.status}] {intent.type} {intent.target}: {outcome.summary}")
         for limitation in outcome.limitations:
             self.progress(f"       note: {limitation}")
+        self._close_reverification(task, intent, outcome)
+
+    def _close_reverification(self, task: Task, intent: Intent, outcome) -> None:
+        """Close an open proof gap: a re-verification re-run that reproduced confirms; one that
+        failed rules the finding out. ``intent.source_ref`` is ``reverify:<finding id>``."""
+        from aiszx.offensive.models import parse_reverify_ref
+
+        finding_id = parse_reverify_ref(intent.source_ref)
+        if not finding_id:
+            return
+        re_confirmed = outcome.status == "ok"
+        self.store.record_reverification(finding_id, re_confirmed=re_confirmed,
+                                         note=f"re-verification: {outcome.status}")
+        self.progress(f"[reverify] finding {finding_id} -> {'confirmed' if re_confirmed else 'ruled_out'}")
 
     # -- helpers -------------------------------------------------------------
     def _advance(self, task: Task) -> bool:

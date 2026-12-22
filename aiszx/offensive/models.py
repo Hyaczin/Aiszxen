@@ -408,11 +408,29 @@ class IntentCandidate:
     phase: str | None = None
 
     def fingerprint(self) -> str:
-        raw = json.dumps(
-            {"type": self.type, "target": self.target, "payload": self.payload},
-            sort_keys=True, separators=(",", ":"), default=str,
-        )
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+        raw = {"type": self.type, "target": self.target, "payload": self.payload}
+        if self.source_ref:
+            # Re-verification intents carry ``source_ref`` so they do not dedup against the original
+            # action they are independently re-running (they get their own fingerprint + row).
+            raw["source_ref"] = self.source_ref
+        return hashlib.sha256(
+            json.dumps(raw, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+        ).hexdigest()
+
+
+REVERIFY_REF_PREFIX = "reverify:"
+
+
+def reverify_ref(finding_id: str) -> str:
+    """Marker stored in an intent's ``source_ref`` so a re-verification re-run is distinguishable."""
+    return REVERIFY_REF_PREFIX + finding_id
+
+
+def parse_reverify_ref(source_ref: str | None) -> str | None:
+    """Return the finding id if ``source_ref`` is a re-verification marker, else None."""
+    if source_ref and source_ref.startswith(REVERIFY_REF_PREFIX):
+        return source_ref[len(REVERIFY_REF_PREFIX):]
+    return None
 
 
 @dataclass

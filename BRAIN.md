@@ -301,33 +301,35 @@ From `docs/LIMITATIONS.md` and `docs/ROADMAP.md` (backlog). The repo is green an
   (operate without asking for approval; reserve questions for non-local/irreversible acts)
   and an `mcpServers/` stub.
 
-## 12. Deterministic + LLM-powered direction (proposal)
+## 12. Deterministic + LLM-powered direction (implemented, P1–P9)
 
-Aiszxen is already neuro-symbolic at the foundation: the **deterministic planner is the
-default brain**, with an optional **LLM proposer + bounded LLM approver**
-(`aiszx/offensive/llm.py`) kept behind the typed validator and scope gate. A review of peer
-tools (**Strix** ≈81k★ appsec agents, **ARTEX** multi-agent red-team, **Redamon** self-hosted
-Kali-sandbox) found Aiszxen leads on determinism, scope-first, evidence and **AD coverage**,
-and lags only on autonomy surface: **no sandbox**, **no recording proxy**, and an **LLM
-confined to a closed intent catalogue**.
+Aiszxen is neuro-symbolic at the foundation: the **deterministic planner is the default brain**,
+with an optional **LLM proposer + bounded LLM approver** (`aiszx/offensive/llm.py`) kept behind the
+typed validator and scope gate. A review of peers (**Strix**, **ARTEX**, **Redamon**) found Aiszxen
+leads on determinism, scope-first, evidence and **AD coverage**, and lagged only on the autonomy
+surface — which the `design/proposals/llm-agent-architecture.md` roadmap (P1–P9) has now closed:
 
-The proposed direction — `design/proposals/llm-agent-architecture.md` — is: (P1) sandbox +
-recording proxy for untrusted/novel commands, (P2) let the LLM reason over the graph and
-propose bounded novel intents, (P3) an evidence-gated "prove it" validator with a
-`confirmed/ruled_out/open_proof_gap` lifecycle, and (P4) keep the deterministic harness as
-the thing that enforces everything the LLM proposes.
+- **P1 sandbox** — `offensive.sandbox` config (`enabled`/`image`/`proxy`/`network`),
+  `sandbox.docker_run_argv` (none/bridge/host, proxy host translation, upper+lower-case proxy env),
+  `docker` tool registered.
+- **P2 LLM graph reasoning** — `custom_command`/`custom_poc` intents (sandbox-gated, strict argv),
+  `Summarizer`/`graph_delta` (`summarize.py`), `context.summarize_delta`, and a manual
+  `offensive propose` command.
+- **P3 "prove it"** — `proof.py` (`proof_state`/`reverify`/`is_reverifiable`), `proof_state` in
+  report output, `store.reverifiable_findings` + `Planner.reverify` (validation phase) +
+  `runner._close_reverification` (closes `open_proof_gap` on re-run outcome).
+- **P4 the moat** — deterministic planner stays the default; the intrusive/destructive hard floor
+  stays (relaxed only by P9's explicit opt-in).
+- **P5/P6 self-correction** — `Planner.reflect` + `runner._reflect` (requeue failed intents + LLM
+  alternatives); failure errors surfaced in `context.summarize`.
+- **P8 exploration** — `Planner.explore`, a last-chance LLM pass when planning stalls.
+- **P9 hands-free** — `offensive.allow_intrusive_auto` (requires `sandbox.enabled`; destructive stays
+  human) lifts the intrusive approval floor in auto mode.
+- **Recording-proxy evidence** — `offensive_traffic` (migration `0016`) + `record_traffic` + the
+  mitmproxy addon/import under `contrib/mitmproxy-record/`.
 
-**Implemented (pure deterministic halves, tested):** `aiszx/offensive/proof.py` (P3 three-state
-proof lifecycle as a derived mapping), `aiszx/offensive/summarize.py` (P2 `Summarizer` +
-`graph_delta`) with `context.summarize_delta`, and `aiszx/offensive/sandbox.py` (P1
-`SandboxPolicy` — novel intents denied unless sandboxed). Also landed: the `offensive.sandbox`
-config block and the `custom_command` intent (intrusive, `allow_custom_commands`-gated, strict
-argv token validation, sandbox gate in the validator, and a guardrail adapter). The adapter now
-dispatches through `docker run` (`sandbox.docker_run_argv`), `proof_state` is surfaced in
-reports/dashboard, `custom_poc` is registered, the "prove it" re-verification (`proof.reverify` +
-`store.record_reverification`) and recording-proxy evidence binding (`offensive_traffic` +
-`store.record_traffic`) land, and `docker` is in the tool registry. Remaining (item #5, needs
-Parrot/Linux + Docker): run a real recording MITM proxy so the sandbox executes and captures traffic.
+Remaining (operational, not code): the live mitmproxy capture + `docker run` sandbox path work
+end-to-end on Parrot; benchmarking against XBOW/ARTEMIS-class agents is the open credibility gap.
 
 ---
 

@@ -1351,6 +1351,21 @@ def test_planner_reverify_reproposes_findings():
     plan = Planner(_config()).reverify(task, store)
     assert len(plan.candidates) == 1
     assert plan.candidates[0].type == "sqli_test" and plan.candidates[0].source == "heuristic"
+    assert plan.candidates[0].source_ref == "reverify:F-1"
+
+
+def test_reverify_ref_helpers_and_fingerprint():
+    from aiszx.offensive.models import IntentCandidate, parse_reverify_ref, reverify_ref
+
+    assert reverify_ref("F-1") == "reverify:F-1"
+    assert parse_reverify_ref("reverify:F-1") == "F-1"
+    assert parse_reverify_ref(None) is None
+    assert parse_reverify_ref("something") is None
+
+    base = IntentCandidate(type="sqli_test", target="http://x/?id=1", payload={}, rationale="r")
+    reverify = IntentCandidate(type="sqli_test", target="http://x/?id=1", payload={}, rationale="r",
+                               source_ref=reverify_ref("F-1"))
+    assert base.fingerprint() != reverify.fingerprint()  # re-verification gets its own fingerprint
 
 
 def test_validator_intrusive_auto_only_when_sandboxed():
