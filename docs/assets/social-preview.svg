@@ -8,15 +8,17 @@
     <!-- Canvas -->
     <rect width="1280" height="640" fill="#efe9de"/>
 
-    <!-- Right-hand logo tile: faulted anticline (strata folded into an A, offset at the crest). -->
+    <!-- Right-hand logo tile: contour eye (survey rings as an iris) with a slate xenolith pupil. -->
     <g clip-path="url(#tile)">
       <rect x="864" y="150" width="320" height="320" fill="#efe9de"/>
       <g transform="translate(864,150) scale(1.6)">
-        <path d="M0 112 L100 36 L100 50 L200 126 L200 150 L100 82 L100 68 L0 136 Z" fill="#d9b98a"/>
-        <path d="M0 136 L100 68 L100 82 L200 150 L200 174 L100 114 L100 100 L0 160 Z" fill="#bf7f45"/>
-        <path d="M0 160 L100 100 L100 114 L200 174 L200 198 L100 146 L100 132 L0 184 Z" fill="#8c4f33"/>
-        <path d="M0 184 L100 132 L100 146 L200 198 L200 200 L0 200 Z" fill="#3f4a52"/>
-        <rect x="32" y="84" width="120" height="8" rx="4" fill="#efe9de"/>
+        <g fill="none" stroke-linejoin="round">
+          <path d="M20 100 Q100 42 180 100 Q100 158 20 100 Z" stroke="#d9b98a" stroke-width="6"/>
+          <path d="M38 100 Q100 60 162 100 Q100 140 38 100 Z" stroke="#bf7f45" stroke-width="6"/>
+          <path d="M56 100 Q100 76 144 100 Q100 124 56 100 Z" stroke="#8c4f33" stroke-width="6"/>
+        </g>
+        <polygon points="100,84 116,93 116,107 100,116 84,107 84,93" fill="#3f4a52"/>
+        <polygon points="100,84 116,93 106,100 90,95" fill="#55636c"/>
       </g>
     </g>
 
