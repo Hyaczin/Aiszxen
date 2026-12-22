@@ -196,48 +196,31 @@ surfaces are new.
 
 ---
 
-## 9. Implementation status
+## 9. Implementation status — P1–P9 complete
 
-Implemented (the pure deterministic halves, with tests — `tests/unit/test_llm_agent.py`):
+- **P1 sandbox** — `offensive.sandbox` config + `sandbox.docker_run_argv` (none/bridge/host, proxy
+  host translation, upper+lower-case proxy env) + `docker` tool + `custom_command`/`custom_poc`
+  adapters.
+- **P2 LLM graph reasoning** — `Summarizer`/`graph_delta` (`summarize.py`), `context.summarize_delta`,
+  `custom_command`/`custom_poc` intents, and a manual `offensive propose` command.
+- **P3 "prove it"** — `proof.py` (`proof_state`/`reverify`/`is_reverifiable`), `proof_state` in report
+  output, `store.reverifiable_findings` + `Planner.reverify` + `runner._close_reverification` (the
+  re-verification loop closes `open_proof_gap` from the re-run outcome).
+- **P4 moat** — deterministic planner stays default; the intrusive/destructive floor stays (P9 is the
+  only opt-in relaxer).
+- **P5/P6 self-correction** — `Planner.reflect` + `runner._reflect` (requeue failed intents + LLM
+  alternatives); failure errors surfaced in `context.summarize`.
+- **P8 exploration** — `Planner.explore` (last-chance LLM pass when planning stalls).
+- **P9 hands-free** — `offensive.allow_intrusive_auto` (requires `sandbox.enabled`; destructive stays
+  human) lifts the intrusive approval floor in auto mode.
+- **Recording-proxy evidence** — `offensive_traffic` (migration `0016`) + `record_traffic` +
+  `contrib/mitmproxy-record/` (mitmproxy addon + import script).
 
-- **P3 proof-state** — `aiszx/offensive/proof.py`: the three terminal states
-  (`confirmed` / `ruled_out` / `open_proof_gap`) as a *derived* mapping over the existing
-  classifications. No migration: `findings.classification` has a `CHECK` constraint, so
-  `open_proof_gap` is computed, never stored.
-- **P2 compressed memory + graph delta** — `aiszx/offensive/summarize.py` (`Summarizer`,
-  `graph_delta`) and `context.summarize_delta(...)` layered on the existing `summarize`.
-- **P1 sandbox policy (decision layer)** — `aiszx/offensive/sandbox.py` (`SandboxPolicy`,
-  `requires_sandbox`): novel intents (`custom_command`, `custom_poc`) are denied unless a sandbox
-  runtime is present; catalogue intents are unaffected.
-- **P1/P2 `custom_command` intent** — the `offensive.sandbox` config block (schema + dataclass +
-  `framework.yaml`), the `custom_command` `IntentTypeSpec` (intrusive, gated by
-  `allow_custom_commands`), a strict argv validator (token list, no shell metacharacters), and a
-  sandbox gate in the validator (denied unless `sandbox.enabled`).
-- **P1 sandbox command builder + adapter** — `sandbox.docker_run_argv(...)` (ephemeral,
-  `--network none`, `--read-only`, `--cap-drop ALL`, evidence mount, `SCOPE_HOST`, proxy egress)
-  and the `custom_command` adapter now dispatches through `docker run` via the normal tool
-  boundary instead of refusing. Tests: `tests/unit/test_llm_agent.py` (4 cases).
-- **P3 report wiring** — `reporting.builder._finding` now emits a derived `proof_state`
-  (`confirmed`/`ruled_out`/`open_proof_gap`), which flows into both the JSON/HTML report and the
-  dashboard findings API.
+Operationally verified on Parrot: Docker install, schema v16, `docker` tool resolution, and the live
+mitmproxy capture → JSONL → `offensive_traffic` path. Remaining is not code but evidence: independent
+benchmarking against XBOW/ARTEMIS-class agents.
 
-- **P2 `custom_poc` intent** — registered, sandbox-gated, dispatched through the same `docker run`
-  path as `custom_command`.
-- **P3 "prove it" re-verification** — `proof.reverify()` (deterministic transition) +
-  `proof.is_reverifiable()` (re-runnable intent catalogue) + `OffensiveStore.record_reverification()`
-  (persists the verdict). The re-execution loop that feeds it is the only runtime part left.
-- **P1 recording-proxy evidence binding** — `offensive_traffic` migration `0016` +
-  `OffensiveStore.record_traffic()` (request/response hashes bound to an intent).
-- **P1 `docker` tool** — registered in `config/tools.yaml`.
-
-Still to run (item #5, on a Parrot/Linux host with Docker):
-
-- **Recording MITM proxy + live sandbox** — run a real Caido/mitmproxy instance, point
-  `offensive.sandbox.proxy` at it, and exercise a `custom_command`/`custom_poc` so the sandbox
-  actually executes and `record_traffic` captures request/response hashes into `offensive_traffic`.
-  Everything is wired and unit-tested; only the live capture needs a real proxy + Docker.
-
-*The deterministic harness remains authoritative; the LLM remains advisory. The current-state
-record is `docs/ARCHITECTURE.md`, `docs/LIMITATIONS.md`, and the commit history.*
+*The deterministic harness remains authoritative; the LLM remains advisory within it. The
+current-state record is `docs/ARCHITECTURE.md`, `docs/LIMITATIONS.md`, and the commit history.*
 
 
