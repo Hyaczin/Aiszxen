@@ -262,6 +262,30 @@ The dashboard went through a formal design process before/during the build:
 - `proposals/handoff.md` — the traceable build status: which edits (E1–E19) and contract
   gaps (G1–G35) are resolved, and what is still open.
 
+## 9a. Brand / identity (updated 2026-12-23)
+
+The logo was redesigned while keeping the geology theme and the full strata palette
+(sandstone `#efe9de`, tan `#d9b98a`, ochre `#bf7f45`, burnt sienna `#8c4f33`, slate `#3f4a52`).
+
+- **Old mark:** a *faulted anticline* — strata folded into an "A" with an unconformity crossbar.
+- **New mark:** a **contour eye** — concentric topographic/survey rings read as an iris, with a
+  slate **xenolith** shard as the pupil. The concept ties both halves of the name: **Aisz ≈ eyes**
+  (recon/*survey*) and **xen ≈ xenolith** (a foreign rock fragment embedded in host rock = the
+  intruder found in the layers). Direction chosen after mocking up xenolith, core-sample and three
+  eye variants; the "contour eye (1C)" won for its calm, instrument-grade read.
+- **Files changed** (branch `brand-contour-eye`, fast-forward merged to `main`, commits `a42aa0d` +
+  README cache-bust `8133170`):
+  - `docs/assets/logo.svg` — contour eye in the sandstone tile.
+  - `docs/assets/social-preview.svg` + `.png` — tile swapped; PNG re-rendered at 1280×640 via
+    headless Chrome (this box has no rsvg/inkscape/cairo; the PATH `convert` is Windows' NTFS tool).
+  - `dashboard/public/icon.svg` — favicon recut as a two-ring + pupil glyph (robust at 16px).
+    `dashboard/dist/icon.svg` is gitignored and rebuilds on `npm run build`.
+  - `README.md` — logo `src` carries `?v=2` to bust GitHub's camo image cache (bump the number on
+    future logo changes).
+- **Manual step still outstanding:** GitHub's **Settings → Social preview** card is a manual upload;
+  it does *not* read `social-preview.png` from the repo. Upload that file there to refresh the
+  shared-link card.
+
 ## 10. Current limitations & backlog
 
 From `docs/LIMITATIONS.md` and `docs/ROADMAP.md` (backlog). The repo is green and `ruff`-clean.
