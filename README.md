@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/logo.svg" alt="Aiszxen" width="140">
+<img src="docs/assets/logo.svg?v=2" alt="Aiszxen" width="140">
 
 # Aiszxen
 
