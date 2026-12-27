@@ -99,6 +99,7 @@ FRAMEWORK_SCHEMA: dict[str, Any] = {
         "allow_persistence": bool,
         "allow_destructive": bool,
         "allow_bruteforce": bool,
+        "allow_sqli_dump": bool,
         "bruteforce_wordlist": Optional(str),
         "bruteforce_users": ListOf(str),
         "allowed_intent_types": ListOf(str),
@@ -343,6 +344,7 @@ class OffensiveConfig:
     llm: OffensiveLlmConfig
     auto_accept_vhosts: bool = False
     sqli: OffensiveSqliConfig = field(default_factory=lambda: OffensiveSqliConfig("B", 1, 1))
+    allow_sqli_dump: bool = False
 
 
 @dataclass(frozen=True)
@@ -511,6 +513,7 @@ def _build(merged: dict[str, Any], *, data_dir: Path, user_config_dir: Path, sou
             llm=OffensiveLlmConfig(**off["llm"]),
             auto_accept_vhosts=off["auto_accept_vhosts"],
             sqli=OffensiveSqliConfig(sqli_technique, off["sqli"]["level"], off["sqli"]["risk"]),
+            allow_sqli_dump=off["allow_sqli_dump"],
         ),
         raw=merged,
     )

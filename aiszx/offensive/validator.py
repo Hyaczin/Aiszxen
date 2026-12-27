@@ -320,6 +320,26 @@ class IntentValidator:
             if not urlparse(target).query and not data:
                 raise IntentRejected("sqli_test needs a URL with a query string or an explicit form body")
             return {"parameter": param, "technique": technique, **({"data": data} if data else {})}
+        if intent_type == "sqli_dump":
+            self._keys(payload, {"data", "technique", "table", "limit"})
+            data = payload.get("data")
+            if data is not None:
+                if not isinstance(data, str) or len(data) > 2048 or CONTROL.search(data):
+                    raise IntentRejected("sqli_dump data must be a short, control-free form string")
+                if not re.fullmatch(r"[A-Za-z0-9_.%+&=;\[\]\-]{0,2048}", data):
+                    raise IntentRejected("sqli_dump data contains unsupported characters")
+            technique = str(payload.get("technique") or self.config.sqli.technique).upper()
+            if not technique or not re.fullmatch(r"[BEUSTQ]+", technique):
+                raise IntentRejected("sqli_dump technique must be a combination of B, E, U, S, T, Q")
+            table = str(payload.get("table", "")).strip()
+            if not table or not re.fullmatch(r"[A-Za-z0-9_.]{1,64}", table):
+                raise IntentRejected("sqli_dump table must be a plain table name")
+            limit = payload.get("limit", 20)
+            if isinstance(limit, bool) or not isinstance(limit, int) or not (1 <= limit <= 100):
+                raise IntentRejected("sqli_dump limit must be an integer 1-100")
+            if not urlparse(target).query and not data:
+                raise IntentRejected("sqli_dump needs a URL with a query string or an explicit form body")
+            return {"data": data, "technique": technique, "table": table, "limit": int(limit)}
         if intent_type == "cmd_injection_test":
             self._keys(payload, {"data"})
             data = payload.get("data")

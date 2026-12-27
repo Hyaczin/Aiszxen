@@ -94,7 +94,7 @@ class Planner:
         candidates += self._authenticated(task, by_kind, store)
         if task.objective == "web":
             candidates = [c for c in candidates if c.type in
-                          ("port_scan", "http_probe", "content_discovery", "vuln_scan", "sqli_test",
+                          ("port_scan", "http_probe", "content_discovery", "vuln_scan", "sqli_test", "sqli_dump",
                            "cmd_injection_test", "xss_test", "ssti_test", "lfi_test", "ssrf_test",
                            "nosqli_test", "jwt_test", "deserialization_test", "idor_test", "vhost_discovery",
                            "upload_test",
@@ -376,6 +376,20 @@ class Planner:
                 confidence="low",
                 rationale=(f"Attempt to run `id` through the confirmed {vtype} vector on {url} "
                            "(post-exploitation; approval required)."),
+                anchors=[f"asset:vulnerability:{vuln.key}"],
+            ))
+        for vuln in assets.get("vulnerability", []):
+            if vuln.value.get("type") != "sqli":
+                continue
+            url = vuln.value.get("url")
+            data = vuln.value.get("data")
+            if not url or not data:
+                continue
+            candidates.append(IntentCandidate(
+                type="sqli_dump", target=url,
+                payload={"data": data, "table": "users", "limit": 20},
+                confidence="low",
+                rationale=f"Dump the users table through the confirmed SQLi on {url} to recover credential hashes.",
                 anchors=[f"asset:vulnerability:{vuln.key}"],
             ))
         sqli_urls = {v.value.get("url") for v in assets.get("vulnerability", []) if v.value.get("type") == "sqli"}

@@ -16,6 +16,7 @@ PRODUCES = {
     "content_discovery": ["endpoint"],
     "vuln_scan": ["vulnerability"],
     "sqli_test": ["vulnerability"],
+    "sqli_dump": ["hash"],
     "cmd_injection_test": ["vulnerability"],
     "xss_test": ["vulnerability"],
     "ssti_test": ["vulnerability"],
