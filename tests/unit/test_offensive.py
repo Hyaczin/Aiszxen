@@ -802,6 +802,13 @@ def test_validator_rejects_sqli_dump_when_disabled():
         v.validate(c, mode="auto")
 
 
+def test_drop_catch_all_keeps_unique_vhosts():
+    from aiszx.offensive.tools.adapters import _drop_catch_all
+    found = [{"status": 302, "size": 0} for _ in range(20)] + [{"status": 200, "size": 13560}]
+    kept = _drop_catch_all(found)
+    assert kept == [{"status": 200, "size": 13560}]
+
+
 def test_hash_crack_cracks_md5(monkeypatch, tmp_path):
     import hashlib as hl
     import types

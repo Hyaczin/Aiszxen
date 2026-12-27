@@ -1454,7 +1454,7 @@ def vhost_discovery(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     results_json = out / "ffuf.json"
     cmd = Command(label="vhost_discovery", tool="ffuf",
                   argv=["-u", f"http://{host}/", "-H", f"Host: FUZZ.{domain}",
-                        "-w", str(wordlist), "-fc", "301,404", "-mc", "200,204,302,401,403,500",
+                        "-w", str(wordlist), "-mc", "all", "-ac",
                         "-t", "20", "-o", str(results_json), "-of", "json", "-s"],
                   targets=[host],
                   timeout=min(ctx.app.config.offensive.timeouts.get("vhost_discovery", 300), 180))
@@ -1463,7 +1463,7 @@ def vhost_discovery(intent: Intent, ctx: ToolContext) -> ToolOutcome:
         return result
     if not result.succeeded:
         return result
-    found = _parse_ffuf(ctx.read_text(results_json, 4_000_000))
+    found = _drop_catch_all(_parse_ffuf(ctx.read_text(results_json, 4_000_000)))
     for item in found:
         url = f"http://{item['host']}/"
         result.assets.append(AssetCandidate("endpoint", url, {
@@ -1478,6 +1478,17 @@ def vhost_discovery(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     else:
         result.limitations.append("no additional vhosts found; this does not prove absence")
     return result
+
+
+def _drop_catch_all(found: list[dict]) -> list[dict]:
+    """Drop (status, size) combinations returned for many names (a catch-all/wildcard page)."""
+    counts: dict[tuple, int] = {}
+    for f in found:
+        key = (f.get("status"), f.get("size"))
+        counts[key] = counts.get(key, 0) + 1
+    threshold = max(3, (len(found) + 9) // 10) if found else 0
+    noisy = {k for k, n in counts.items() if n >= threshold}
+    return [f for f in found if (f.get("status"), f.get("size")) not in noisy]
 
 
 def _parse_ffuf(text: str) -> list[dict]:
