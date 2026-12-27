@@ -53,11 +53,16 @@ offensive:
   bruteforce_users: [admin, administrator, root, guest, user, test]
   allow_custom_commands: false      # novel operator/LLM-supplied commands (custom_command); sandbox-only
   allow_intrusive_auto: false       # hands-free: auto-run intrusive intents (needs sandbox.enabled; destructive never auto)
+  auto_accept_vhosts: false         # auto-accept in-scope hostname hints as vhosts at task creation (scope-checked)
   sandbox:
     enabled: false                  # ephemeral container + recording proxy for novel actions
     image: aiszx/sandbox:kali       # container image for the sandboxed runtime
     proxy: null                     # recording MITM proxy address (e.g. http://127.0.0.1:8080)
     network: none                   # none | bridge | host (how the container reaches the proxy/target)
+  sqli:
+    technique: BEUSTQ               # sqlmap --technique letters (B=boolean, E=error, U=union, S=stacked, T=time, Q=inline)
+    level: 3                        # sqlmap --level (1-5)
+    risk: 2                         # sqlmap --risk (1-3)
   allowed_intent_types:
     - http_probe
     - content_discovery

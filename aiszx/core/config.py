@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Mapping
 
@@ -105,6 +105,8 @@ FRAMEWORK_SCHEMA: dict[str, Any] = {
         "blocked_intent_types": ListOf(str),
         "allow_custom_commands": bool,
         "allow_intrusive_auto": bool,
+        "auto_accept_vhosts": bool,
+        "sqli": {"technique": str, "level": int, "risk": int},
         "sandbox": {
             "enabled": bool,
             "image": str,
@@ -298,6 +300,13 @@ class OffensiveSandboxConfig:
 
 
 @dataclass(frozen=True)
+class OffensiveSqliConfig:
+    technique: str
+    level: int
+    risk: int
+
+
+@dataclass(frozen=True)
 class OffensiveConfig:
     enabled: bool
     require_authorisation_ref: bool
@@ -332,6 +341,8 @@ class OffensiveConfig:
     lport: int
     msfrpc: OffensiveMsfrpcConfig
     llm: OffensiveLlmConfig
+    auto_accept_vhosts: bool = False
+    sqli: OffensiveSqliConfig = field(default_factory=lambda: OffensiveSqliConfig("B", 1, 1))
 
 
 @dataclass(frozen=True)
@@ -436,6 +447,13 @@ def _build(merged: dict[str, Any], *, data_dir: Path, user_config_dir: Path, sou
         raise ConfigError("offensive.llm.approval_risk_ceiling must be passive, active_safe or active_noisy")
     if off["sandbox"]["network"] not in ("none", "bridge", "host"):
         raise ConfigError("offensive.sandbox.network must be none, bridge or host")
+    if not 1 <= off["sqli"]["level"] <= 5:
+        raise ConfigError("offensive.sqli.level must be 1-5")
+    if not 1 <= off["sqli"]["risk"] <= 3:
+        raise ConfigError("offensive.sqli.risk must be 1-3")
+    sqli_technique = off["sqli"]["technique"].upper()
+    if not sqli_technique or not re.fullmatch(r"[BEUSTQ]+", sqli_technique):
+        raise ConfigError("offensive.sqli.technique must be a combination of B, E, U, S, T, Q")
     if off["allowed_intent_types"] and set(off["blocked_intent_types"]) - set(off["allowed_intent_types"]):
         raise ConfigError("offensive.blocked_intent_types must also appear in allowed_intent_types")
     if off["allow_bruteforce"] and not off["bruteforce_wordlist"]:
@@ -491,6 +509,8 @@ def _build(merged: dict[str, Any], *, data_dir: Path, user_config_dir: Path, sou
             lport=off["lport"],
             msfrpc=OffensiveMsfrpcConfig(**off["msfrpc"]),
             llm=OffensiveLlmConfig(**off["llm"]),
+            auto_accept_vhosts=off["auto_accept_vhosts"],
+            sqli=OffensiveSqliConfig(sqli_technique, off["sqli"]["level"], off["sqli"]["risk"]),
         ),
         raw=merged,
     )

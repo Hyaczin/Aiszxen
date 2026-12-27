@@ -44,6 +44,31 @@ def _chat(config: Any, system: str, user: str, *, max_tokens: int = 1000) -> str
         raise LlmProposeError("LLM response was missing choices[0].message.content") from exc
 
 
+def _strip_fences(text: str) -> str:
+    text = text.strip()
+    text = re.sub(r"^```(?:json)?\s*", "", text)
+    text = re.sub(r"\s*```$", "", text)
+    return text.strip()
+
+
+def _balanced(text: str, open_ch: str, close_ch: str) -> list[str]:
+    """Return outermost balanced ``open_ch ... close_ch`` spans in ``text``."""
+    spans = []
+    start = None
+    depth = 0
+    for i, ch in enumerate(text):
+        if ch == open_ch:
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == close_ch and depth:
+            depth -= 1
+            if depth == 0 and start is not None:
+                spans.append(text[start:i + 1])
+                start = None
+    return spans
+
+
 class LlmProposeError(AiszxError):
     pass
 
@@ -94,16 +119,9 @@ class LlmProposer:
         return _chat(self.config, system, prompt)
 
     def _parse(self, text: str) -> list[IntentCandidate]:
-        m = re.search(r"\[.*\]", text, re.S)
-        if not m:
-            raise LlmProposeError("LLM response contained no JSON array")
-        raw = re.sub(r"^```(?:json)?|```$", "", m.group(0).strip()).strip()
-        try:
-            data = json.loads(raw)
-        except ValueError as exc:
-            raise LlmProposeError(f"LLM response was not valid JSON: {exc}") from exc
+        data = self._extract_json(text)
         if not isinstance(data, list):
-            raise LlmProposeError("LLM response JSON was not a list")
+            raise LlmProposeError("LLM response contained no valid JSON array")
         out: list[IntentCandidate] = []
         for item in data:
             if not isinstance(item, dict):
@@ -124,6 +142,28 @@ class LlmProposer:
                 requires=requires,
             ))
         return out
+
+    @staticmethod
+    def _extract_json(text: str):
+        cleaned = _strip_fences(text)
+        try:
+            return json.loads(cleaned)
+        except ValueError:
+            pass
+        for span in _balanced(cleaned, "[", "]"):
+            try:
+                return json.loads(span)
+            except ValueError:
+                continue
+        items = []
+        for span in _balanced(cleaned, "{", "}"):
+            try:
+                items.append(json.loads(span))
+            except ValueError:
+                continue
+        if items:
+            return items
+        return None
 
 
 class LlmApprover:

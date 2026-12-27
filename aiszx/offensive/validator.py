@@ -308,9 +308,9 @@ class IntentValidator:
             param = payload.get("parameter")
             if param is not None and (not isinstance(param, str) or not re.fullmatch(r"[A-Za-z0-9_.\[\]-]{1,128}", param)):
                 raise IntentRejected("sqli_test parameter is invalid")
-            technique = str(payload.get("technique", "B")).upper()
-            if technique not in ("B", "T", "U", "E"):
-                raise IntentRejected("sqli_test technique must be B, T, U or E")
+            technique = str(payload.get("technique") or self.config.sqli.technique).upper()
+            if not technique or not re.fullmatch(r"[BEUSTQ]+", technique):
+                raise IntentRejected("sqli_test technique must be a combination of B, E, U, S, T, Q")
             data = payload.get("data")
             if data is not None:
                 if not isinstance(data, str) or len(data) > 2048 or CONTROL.search(data):

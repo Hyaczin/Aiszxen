@@ -91,6 +91,8 @@ class OffensiveRunner:
         if not decision.in_scope:
             raise ScopeError(f"{target.canonical} is not in scope ({'; '.join(decision.reasons)})")
         pinned = self._pinned_address(target)
+        if self.config.auto_accept_vhosts:
+            self._auto_accept_hints(eng, target)
         vhosts = [name for name in mgr.vhost_names(target) if mgr.vhost_decision(target, name).in_scope]
         run = self.app.layout.create_target_run(eng.slug, target.slug)
         self._write_scope_record(run.path, eng, target, pinned, decision)
@@ -101,6 +103,27 @@ class OffensiveRunner:
             pinned_address=pinned, budget=budget or {}, owner_pid=None, owner_host=None, vhosts=vhosts,
             plan=TaskPlan.initial(objective).to_dict(),
         )
+
+    def _auto_accept_hints(self, eng: Engagement, target) -> None:
+        """Auto-accept in-scope hostname hints as vhosts (scope-checked), when enabled."""
+        from aiszx.assessment.hints import collect
+        from aiszx.assessment.knowledge import gather
+
+        try:
+            knowledge = gather(self.app.db, self.app.config.data_dir, target.id, target.canonical)
+            hints = collect(knowledge, exclude=[target.canonical])
+        except Exception:
+            return
+        mgr = self.app.targets()
+        names: dict[str, str] = {}
+        for hint in hints:
+            try:
+                if mgr.vhost_decision(target, hint.name).in_scope:
+                    names[hint.name] = "auto"
+            except Exception:
+                continue
+        if names:
+            mgr.accept_vhosts(target, names)
 
     def propose_intent(self, task_ref: str, candidate: IntentCandidate) -> Intent:
         """Validate and add a single manually-proposed intent (e.g. a ``custom_command``).

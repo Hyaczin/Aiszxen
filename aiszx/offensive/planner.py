@@ -378,6 +378,27 @@ class Planner:
                            "(post-exploitation; approval required)."),
                 anchors=[f"asset:vulnerability:{vuln.key}"],
             ))
+        sqli_urls = {v.value.get("url") for v in assets.get("vulnerability", []) if v.value.get("type") == "sqli"}
+        for vuln in assets.get("vulnerability", []):
+            if vuln.value.get("type") != "nosql_injection":
+                continue
+            url = vuln.value.get("url")
+            if not url or url in sqli_urls:
+                continue
+            parameter = vuln.value.get("parameter")
+            form_data = vuln.value.get("data")
+            payload: dict = {"technique": self.config.sqli.technique}
+            if parameter:
+                payload["parameter"] = parameter
+            if form_data:
+                payload["data"] = form_data
+            candidates.append(IntentCandidate(
+                type="sqli_test", target=url, payload=payload, confidence="low",
+                rationale=(f"NoSQLi flagged {parameter or 'a field'} on {url} but SQLi was not confirmed; "
+                           f"re-test as error/time-based SQL injection."),
+                anchors=[f"asset:vulnerability:{vuln.key}"],
+            ))
+
         for check in assets.get("fact", []):
             if check.value.get("intent_type") != "exploit_check":
                 continue
