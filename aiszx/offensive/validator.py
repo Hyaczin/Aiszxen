@@ -128,7 +128,7 @@ class IntentValidator:
     def _target(self, intent_type: str, raw: str) -> str:
         if not raw or len(raw) > 2048 or CONTROL.search(raw):
             raise IntentRejected("target is empty, too long or contains control characters")
-        if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
+        if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test", "sqli_dump",
                            "cmd_injection_test", "xss_test", "ssti_test", "lfi_test", "ssrf_test",
                            "nosqli_test", "xxe_test", "upload_test", "jwt_test", "deserialization_test",
                            "idor_test", "rce_command", "post_recon", "local_privesc_check",
@@ -216,7 +216,7 @@ class IntentValidator:
             raise IntentRejected(f"invalid host name {host!r}")
 
     def _check_scope(self, target: str, intent_type: str) -> None:
-        check = urlparse(target).hostname if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test",
+        check = urlparse(target).hostname if intent_type in ("http_probe", "content_discovery", "vuln_scan", "sqli_test", "sqli_dump",
                                                              "cmd_injection_test", "xss_test", "ssti_test", "lfi_test",
                                                              "ssrf_test", "nosqli_test", "xxe_test", "upload_test",
                                                              "jwt_test", "deserialization_test", "idor_test", "rce_command",

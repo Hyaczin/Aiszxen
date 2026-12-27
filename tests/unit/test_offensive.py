@@ -785,6 +785,23 @@ def test_validator_accepts_hash_crack():
     assert out.risk == "active_safe"
 
 
+def test_validator_accepts_sqli_dump_when_enabled():
+    v = _validator(_config(allow_sqli_dump=True))
+    c = IntentCandidate(type="sqli_dump", target="http://app.lab.local/forgot_password.php",
+                        payload={"data": "username=admin", "table": "users", "limit": 20}, rationale="x")
+    out = v.validate(c, mode="auto")
+    assert out.risk == "intrusive" and out.approval_required is True
+    assert out.payload["table"] == "users" and out.payload["limit"] == 20
+
+
+def test_validator_rejects_sqli_dump_when_disabled():
+    v = _validator()  # allow_sqli_dump defaults False
+    c = IntentCandidate(type="sqli_dump", target="http://app.lab.local/forgot_password.php",
+                        payload={"data": "username=admin", "table": "users", "limit": 20}, rationale="x")
+    with pytest.raises(IntentRejected, match="allow_sqli_dump"):
+        v.validate(c, mode="auto")
+
+
 def test_hash_crack_cracks_md5(monkeypatch, tmp_path):
     import hashlib as hl
     import types
