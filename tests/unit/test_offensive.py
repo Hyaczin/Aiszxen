@@ -819,6 +819,14 @@ def test_validator_accepts_bcrypt_hash_crack():
     assert out.risk == "active_safe" and out.payload["type"] == "bcrypt"
 
 
+def test_validator_accepts_exploit_check_with_cve():
+    v = _validator()
+    c = IntentCandidate(type="exploit_check", target="10.10.10.5",
+                        payload={"cve": "CVE-2024-25641"}, rationale="x")
+    out = v.validate(c, mode="auto")
+    assert out.risk == "intrusive" and out.payload["cve"] == "CVE-2024-25641"
+
+
 def test_extract_bcrypt_and_db_creds():
     from aiszx.offensive.tools.adapters import _extract_bcrypt_hashes, _extract_db_creds
     text = ("$database_username = 'cactiuser';\n$database_password = 'cactiuser';\n"

@@ -446,11 +446,20 @@ class IntentValidator:
                 raise IntentRejected("vhost_discovery domain is invalid")
             return {"domain": domain}
         if intent_type in ("exploit_check", "exploit_run"):
-            allowed = {"module", "options"} | ({"payload", "command", "lhost", "lport"} if intent_type == "exploit_run" else set())
+            allowed = {"module", "cve", "options"} | ({"payload", "command", "lhost", "lport"} if intent_type == "exploit_run" else set())
             self._keys(payload, allowed)
             module = payload.get("module")
-            if not isinstance(module, str) or module not in set(self.config.exploit_modules.values()):
-                raise IntentRejected(SAFE_MODULES)
+            cve = payload.get("cve")
+            if module is None:
+                if intent_type == "exploit_run" or cve is None:
+                    raise IntentRejected(SAFE_MODULES)
+            else:
+                if not isinstance(module, str) or module not in set(self.config.exploit_modules.values()):
+                    raise IntentRejected(SAFE_MODULES)
+            if cve is not None:
+                if not isinstance(cve, str) or not re.fullmatch(r"CVE-\d{4}-\d{4,7}", cve.upper()):
+                    raise IntentRejected("exploit_check cve must look like CVE-2024-25641")
+                cve = cve.upper()
             options = payload.get("options") or {}
             if not isinstance(options, dict) or len(options) > 20:
                 raise IntentRejected("msf options must be an object with at most 20 entries")
@@ -467,7 +476,12 @@ class IntentValidator:
                     raise IntentRejected(f"msf option {key} contains unsupported characters")
                 clean_options[key] = text
             if intent_type == "exploit_check":
-                return {"module": module, "options": clean_options}
+                result = {"options": clean_options}
+                if module is not None:
+                    result["module"] = module
+                if cve is not None:
+                    result["cve"] = cve
+                return result
             payload_name = payload.get("payload", "cmd/unix/generic")
             if payload_name not in ALLOWED_MSF_PAYLOADS:
                 raise IntentRejected(f"payload must be one of {', '.join(sorted(ALLOWED_MSF_PAYLOADS))}")

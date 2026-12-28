@@ -352,16 +352,18 @@ class Planner:
     def _attack(self, task: Task, assets: dict[str, list[Asset]], notes: list[str]) -> list[IntentCandidate]:
         candidates: list[IntentCandidate] = []
         for vuln in assets.get("vulnerability", []):
+            cve = (vuln.value.get("cve") or "").upper()
             module = self._module_for(vuln)
-            if not module:
+            if not cve and not module:
                 continue
             host = vuln.value.get("host")
             if not host:
                 url = vuln.value.get("url", "")
                 host = urlparse(url).hostname or task.pinned_address or task.target_name
+            payload = {"module": module} if module else {"cve": cve}
             candidates.append(IntentCandidate(
-                type="exploit_check", target=host, payload={"module": module}, confidence="medium",
-                rationale=(f"Non-exploiting Metasploit `check` for {vuln.value.get('cve') or vuln.key} on {host}; "
+                type="exploit_check", target=host, payload=payload, confidence="medium",
+                rationale=(f"Non-exploiting Metasploit `check` for {cve or module} on {host}; "
                            f"candidate came from {vuln.value.get('template') or 'a vulnerability scan'}."),
                 anchors=[f"asset:vulnerability:{vuln.key}"],
             ))

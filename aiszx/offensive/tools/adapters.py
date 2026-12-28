@@ -2080,9 +2080,32 @@ def cmd_injection_test(intent: Intent, ctx: ToolContext) -> ToolOutcome:
 
 
 # -- exploitation ------------------------------------------------------------
+def _resolve_msf_module(ctx: ToolContext, out, cve: str) -> str | None:
+    """Resolve a CVE to a Metasploit exploit module via ``search cve:<id> type:exploit``."""
+    cve_id = cve[4:] if cve.startswith("CVE-") else cve
+    script = f"search cve:{cve_id} type:exploit; exit -y"
+    result = ctx.run(Command(label="exploit_check", tool="msfconsole", argv=["-q", "-n", "-x", script],
+                             targets=[], timeout=120), out_dir=out)
+    if not result.succeeded:
+        return None
+    text = ctx.read_text(result.stdout_path, 1_000_000)
+    match = re.search(r"\b(exploit/[A-Za-z0-9_/]+)", text)
+    return match.group(1) if match else None
+
+
 def exploit_check(intent: Intent, ctx: ToolContext) -> ToolOutcome:
-    module = intent.payload.get("module", "")
+    module = intent.payload.get("module") or ""
+    cve = (intent.payload.get("cve") or "").upper()
     host = intent.target
+    out = ctx.artifact_dir(intent)
+    if not module and cve:
+        module = _resolve_msf_module(ctx, out, cve) or ""
+        if not module:
+            return ToolOutcome(status="failed",
+                               summary=f"no Metasploit exploit module found for {cve}",
+                               error=f"`search cve:{cve[4:] if cve.startswith('CVE-') else cve}` returned no exploit "
+                                     f"module; add one to offensive.exploit_modules",
+                               limitations=["no check ran"])
     if not module or not module.startswith(("exploit/", "auxiliary/")):
         raise IntentError("exploit_check needs a Metasploit module path")
     out = ctx.artifact_dir(intent)
