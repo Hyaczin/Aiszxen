@@ -538,12 +538,16 @@ class IntentValidator:
             h = payload.get("hash")
             if not isinstance(h, str):
                 raise IntentRejected("hash_crack hash must be a string")
-            h = h.strip().lower()
-            if not re.fullmatch(r"[a-f0-9]{32,64}(:[a-f0-9]{32})?", h):
-                raise IntentRejected("hash_crack hash must be a 32-64 char hex string (or LM:NT)")
             htype = str(payload.get("type", "md5")).lower()
-            if htype not in ("md5", "sha1", "ntlm", "nt"):
-                raise IntentRejected("hash_crack type must be md5, sha1 or ntlm")
+            if htype == "bcrypt":
+                if not re.fullmatch(r"\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}", h):
+                    raise IntentRejected("hash_crack bcrypt hash must be a valid $2a/$2b/$2y string")
+            else:
+                h = h.strip().lower()
+                if not re.fullmatch(r"[a-f0-9]{32,64}(:[a-f0-9]{32})?", h):
+                    raise IntentRejected("hash_crack hash must be a 32-64 char hex string (or LM:NT)")
+            if htype not in ("md5", "sha1", "ntlm", "nt", "bcrypt"):
+                raise IntentRejected("hash_crack type must be md5, sha1, ntlm or bcrypt")
             username = payload.get("username") or ""
             if username and (not isinstance(username, str) or not SAFE_USER.fullmatch(str(username))):
                 raise IntentRejected("hash_crack username is invalid")

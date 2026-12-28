@@ -152,7 +152,15 @@ def custom_command(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     result = ctx.run(cmd, out_dir=out)
     if not result.succeeded:
         return result
-    result.facts.append(IntentFact("custom_command.completed", {"argv": argv}))
+    text = ctx.read_text(result.stdout_path, 2_000_000) + "\n" + ctx.read_text(result.stderr_path, 500_000)
+    creds, hashes = _harvest_creds_and_hashes(text, host, "custom_command")
+    for c in creds:
+        result.assets.append(c)
+    for h in hashes:
+        result.assets.append(h)
+    result.sensitive = bool(creds or hashes)
+    result.facts.append(IntentFact("custom_command.completed",
+                                   {"argv": argv, "credentials": len(creds), "hashes": len(hashes)}))
     return result
 
 
@@ -1441,6 +1449,55 @@ def _extract_hashes(text: str) -> list[dict]:
     return out
 
 
+_BCRYPT_RE = re.compile(r"\$2[aby]\$\d{2}\$[./A-Za-z0-9]{53}")
+
+
+def _extract_bcrypt_hashes(text: str) -> list[dict]:
+    out = []
+    seen: set[str] = set()
+    for m in _BCRYPT_RE.finditer(text):
+        h = m.group(0)
+        if h in seen:
+            continue
+        seen.add(h)
+        window = text[max(0, m.start() - 120):m.start()]
+        user = None
+        for um in re.finditer(r"(?i)(?:username|user|email|name|login)[\"']?\s*[:=]\s*[\"']?([A-Za-z0-9._@\-]{1,64})[\"']?", window):
+            user = um.group(1)
+        out.append({"username": user, "hash": h})
+    return out
+
+
+def _extract_db_creds(text: str) -> list[dict]:
+    """PHP-style ``$database_username`` / ``$database_password`` assignments (e.g. Cacti global.php)."""
+    user = re.search(r"\$database_username\s*=\s*['\"]([^'\"]+)['\"]", text)
+    password = re.search(r"\$database_password\s*=\s*['\"]([^'\"]+)['\"]", text)
+    if user and password and password.group(1).strip() and password.group(1).strip().lower() not in ("change_me", "password"):
+        return [{"username": user.group(1), "password": password.group(1)}]
+    return []
+
+
+def _harvest_creds_and_hashes(text: str, host: str, source: str):
+    """Turn foothold command output into credential/hash asset candidates (deterministic)."""
+    creds: list[AssetCandidate] = []
+    hashes: list[AssetCandidate] = []
+    for c in _extract_cleartext(text):
+        creds.append(AssetCandidate("credential", f"credential:{c['username']}@{host}", {
+            "username": c["username"], "password": c["password"], "host": host, "source": source,
+            "candidate": True, "valid": None}, sensitive=True))
+    for c in _extract_db_creds(text):
+        creds.append(AssetCandidate("credential", f"credential:{c['username']}@{host}", {
+            "username": c["username"], "password": c["password"], "host": host, "source": source,
+            "candidate": True, "valid": None}, sensitive=True))
+    for h in _extract_hashes(text):
+        hashes.append(AssetCandidate("hash", f"hash:md5:{h['username'] or '?'}", {
+            "kind": "md5", "username": h["username"], "hash": h["hash"], "host": host, "source": source}, sensitive=True))
+    for h in _extract_bcrypt_hashes(text):
+        hashes.append(AssetCandidate("hash", f"hash:bcrypt:{h['username'] or '?'}", {
+            "kind": "bcrypt", "username": h["username"], "hash": h["hash"], "host": host, "source": source}, sensitive=True))
+    return creds, hashes
+
+
 def vhost_discovery(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     host = _bare_host(intent.target)
     domain = (intent.payload.get("domain") or "").strip().strip(".")
@@ -1738,10 +1795,57 @@ def _read_words(path: Path):
         return
 
 
+def _crack_bcrypt(intent: Intent, ctx: ToolContext, hash_value: str, username: str) -> ToolOutcome:
+    out = ctx.artifact_dir(intent)
+    hash_file = out / "bcrypt.txt"
+    hash_file.write_text(hash_value + "\n", encoding="utf-8")
+    pot = out / "john.pot"
+    for wordlist in _password_wordlists(ctx):
+        argv = ["--wordlist", str(wordlist), "--pot", str(pot), str(hash_file)]
+        result = ctx.run(Command(label="hash_crack", tool="john", argv=argv, targets=[],
+                                 timeout=ctx.app.config.offensive.timeouts.get("hash_crack", 600)),
+                         out_dir=out)
+        if result.status == "unavailable":
+            return ToolOutcome(status="failed", summary="hash crack: john is not installed",
+                               error="install john (`tools install john`) to crack bcrypt hashes",
+                               limitations=["no crack ran"])
+        if result.status in ("timeout", "cancelled", "scope") or not result.succeeded:
+            continue
+        show = ctx.run(Command(label="hash_crack", tool="john",
+                               argv=["--show", "--pot", str(pot), str(hash_file)],
+                               targets=[], timeout=60), out_dir=out)
+        if not show.succeeded:
+            continue
+        text = ctx.read_text(show.stdout_path, 100_000)
+        for line in text.splitlines():
+            line = line.strip()
+            if ":" not in line or "$2" not in line:
+                continue
+            password = line.split(":", 1)[1].strip()
+            if not password:
+                continue
+            outcome = ToolOutcome(status="ok", summary=f"cracked {username or hash_value[:16]} (bcrypt)",
+                                  sensitive=True)
+            outcome.assets.append(AssetCandidate("credential", f"credential:cracked:{username or '?'}", {
+                "username": username, "password": password, "source": "hash_crack",
+                "candidate": False, "valid": None}, sensitive=True))
+            outcome.facts.append(IntentFact("hash.cracked", {"hash_type": "bcrypt", "username": username,
+                                                              "wordlist": wordlist.name}, "hash_crack"))
+            outcome.artifacts = {"cracked": True, "type": "bcrypt", "username": username}
+            return outcome
+    outcome = ToolOutcome(status="ok", summary=f"hash crack: {username or hash_value[:16]} not in the bundled wordlist")
+    outcome.limitations.append("not cracked with the available wordlist(s); try a larger list or hashcat")
+    outcome.artifacts = {"cracked": False, "type": "bcrypt"}
+    return outcome
+
+
 def hash_crack(intent: Intent, ctx: ToolContext) -> ToolOutcome:
-    hash_value = (intent.payload.get("hash") or "").strip().lower()
+    hash_value = (intent.payload.get("hash") or "").strip()
     htype = (intent.payload.get("type") or "md5").lower()
     username = intent.payload.get("username") or ""
+    if htype == "bcrypt":
+        return _crack_bcrypt(intent, ctx, hash_value, username)
+    hash_value = hash_value.lower()
     if htype in ("ntlm", "nt"):
         return ToolOutcome(status="ok", summary=f"hash crack: NTLM {hash_value[:24]} needs hashcat",
                            limitations=["NTLM/MD4 cracking is not performed in-process; run `hashcat -m 1000` manually"],
@@ -2723,6 +2827,11 @@ def post_recon(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     if not result.succeeded:
         return result
     text = ctx.read_text(result.stdout_path, 2_000_000) + "\n" + ctx.read_text(result.stderr_path, 500_000)
+    creds, hashes = _harvest_creds_and_hashes(text, host, "post_recon")
+    for c in creds:
+        result.assets.append(c)
+    for h in hashes:
+        result.assets.append(h)
     users = re.findall(r"(?m)^([A-Za-z_][A-Za-z0-9_.-]*):x:\d+:\d+:", text)
     os_line = next((ln for ln in text.splitlines() if "Linux" in ln or "uname" in ln), "")
     value = {"host": host, "vector": vector, "users": users[:100], "os": os_line[:200],

@@ -199,6 +199,12 @@ tools:
     version_cmd: [-h]
     version_regex: 'Hydra v(\d+\.\d+(?:\.\d+)?)'
 
+  john:
+    description: Offline password hash cracker (bcrypt via hash_crack)
+    binaries: [john]
+    apt: john
+    version_cmd: [--version]
+
   openssl:
     description: TLS inspection
     binaries: [openssl]

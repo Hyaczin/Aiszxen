@@ -536,7 +536,7 @@ class Planner:
         for h in assets.get("hash", []):
             htype = h.value.get("kind")
             hv = h.value.get("hash")
-            if htype in ("md5", "sha1", "nt") and hv:
+            if htype in ("md5", "sha1", "nt", "bcrypt") and hv:
                 candidates.append(IntentCandidate(
                     type="hash_crack", target=h.value.get("host") or task.pinned_address or task.target_name,
                     payload={"hash": hv, "type": htype, "username": h.value.get("username") or ""},

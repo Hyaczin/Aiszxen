@@ -206,6 +206,7 @@ def test_custom_command_adapter_dispatches_through_sandbox(tmp_path):
             timeouts={},
         ))),
         artifact_dir=lambda intent: tmp_path,
+        read_text=lambda path, limit=0: "",
         run=lambda command, out_dir=None: (
             captured.update(tool=command.tool, argv=list(command.argv))
             or ToolOutcome(status="ok", summary="ran in sandbox")

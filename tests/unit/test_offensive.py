@@ -809,6 +809,24 @@ def test_drop_catch_all_keeps_unique_vhosts():
     assert kept == [{"status": 200, "size": 13560}]
 
 
+def test_validator_accepts_bcrypt_hash_crack():
+    v = _validator()
+    c = IntentCandidate(type="hash_crack", target="10.10.10.5",
+                        payload={"hash": "$2y$10$Fq8wGXvlM3Le.5LIzmM9weFs9s6W2i1FLg3yrdNGmkIaxo79IBjtK",
+                                 "type": "bcrypt", "username": "marcus"},
+                        rationale="x")
+    out = v.validate(c, mode="auto")
+    assert out.risk == "active_safe" and out.payload["type"] == "bcrypt"
+
+
+def test_extract_bcrypt_and_db_creds():
+    from aiszx.offensive.tools.adapters import _extract_bcrypt_hashes, _extract_db_creds
+    text = ("$database_username = 'cactiuser';\n$database_password = 'cactiuser';\n"
+            "$2y$10$Fq8wGXvlM3Le.5LIzmM9weFs9s6W2i1FLg3yrdNGmkIaxo79IBjtK\n")
+    assert _extract_db_creds(text) == [{"username": "cactiuser", "password": "cactiuser"}]
+    assert _extract_bcrypt_hashes(text)[0]["hash"].startswith("$2y$10$")
+
+
 def test_hash_crack_cracks_md5(monkeypatch, tmp_path):
     import hashlib as hl
     import types
