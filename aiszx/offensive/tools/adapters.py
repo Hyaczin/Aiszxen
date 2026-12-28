@@ -721,6 +721,9 @@ def sqli_dump(intent: Intent, ctx: ToolContext) -> ToolOutcome:
     table = (intent.payload.get("table") or "users").strip()
     limit = int(intent.payload.get("limit", 20))
     technique = intent.payload.get("technique") or ctx.app.config.offensive.sqli.technique
+    # Time-based (T), stacked (S) and inline (Q) extraction are too slow/risky for a bounded dump;
+    # keep only the fast extraction techniques (boolean/error/union).
+    technique = "".join(ch for ch in technique.upper() if ch in "BEU") or "BEU"
     level = ctx.app.config.offensive.sqli.level
     risk = ctx.app.config.offensive.sqli.risk
     argv = ["-u", url, "--batch", f"--data={data}", "--dump", "-T", table,
