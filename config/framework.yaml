@@ -183,6 +183,7 @@ offensive:
     CVE-2017-0144: exploit/windows/smb/ms17_010_eternalblue
     CVE-2019-0708: exploit/windows/rdp/cve_2019_0708_bluekeep_rce
     CVE-2021-44228: exploit/multi/http/log4shell_header_injection
+    CVE-2024-25641: exploit/linux/http/cacti_package_import_rce   # Cacti Import Packages RCE; verify name with `msfconsole -q -x "search cacti"`
   lhost: null                       # reverse-shell listener address (your tun0/eth0 IP); null disables reverse_shell
   lport: 4444                       # reverse-shell listener port
   msfrpc:
